@@ -18,32 +18,25 @@ use log::info;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::project_root_files::{RootFileFinding, validate_root_files};
 use crate::compiler;
 use crate::{
-    app::Resource,
     assets::{
         Asset, AssetType, Collection, Effect, Event, ProjectContext, ProjectValidator, Sound,
         Soundbank, Switch, SwitchContainer,
     },
     common::{
         errors::{CliError, codes, project_already_exists, project_not_initialized},
-        utils::{
-            ASSET_DIR_ATTENUATORS, ASSET_DIR_COLLECTIONS, ASSET_DIR_EFFECTS, ASSET_DIR_EVENTS,
-            ASSET_DIR_PIPELINES, ASSET_DIR_RTPC, ASSET_DIR_SOUNDBANKS, ASSET_DIR_SOUNDS,
-            ASSET_DIR_SWITCH_CONTAINERS, ASSET_DIR_SWITCHES, count_assets_by_type,
-            read_amproject_file, validate_project_name,
-        },
+        utils::{count_assets_by_type, read_amproject_file, validate_project_name},
     },
     config::sdk::discover_sdk,
     database::{
         Database, db_create_project, db_forget_project, db_get_project_by_name,
-        db_get_project_by_path, db_get_projects_filtered, db_get_template_by_name,
-        db_get_templates, db_set_project_favorite,
+        db_get_project_by_path, db_get_projects_filtered, db_get_templates,
+        db_set_project_favorite,
         entities::{ProjectConfiguration, Template},
     },
     input::Input,
@@ -54,7 +47,7 @@ use clap::{Subcommand, value_parser};
 use inquire::{CustomUserError, validator::Validation};
 use serde_json::json;
 
-const DEFAULT_TEMPLATE: &str = "default";
+pub(super) const DEFAULT_TEMPLATE: &str = "default";
 
 /// Width of the separator line in project info display.
 const PROJECT_INFO_SEPARATOR_WIDTH: usize = 40;
@@ -269,10 +262,10 @@ pub async fn handler(
                 project_template = Some(templates[selected_idx].name.clone());
             }
 
-            handle_init_project_command(
+            super::project_init::handle_init_project_command(
                 project_name.as_deref().unwrap(),
                 project_template.as_deref().unwrap_or(""),
-                no_register,
+                *no_register,
                 database,
                 input,
                 output,
@@ -349,163 +342,6 @@ pub async fn handler(
             fail_fast,
         } => handle_build_project_command(output_dir.clone(), *clean, *fail_fast, output).await,
     }
-}
-
-async fn handle_init_project_command(
-    name: &str,
-    template: &str,
-    no_register: &bool,
-    database: Option<Arc<Database>>,
-    input: &dyn Input,
-    output: &dyn Output,
-) -> anyhow::Result<()> {
-    let project_name = transform_name(name);
-
-    if !no_register
-        && let Ok(Some(p)) = db_get_project_by_name(project_name.as_str(), database.clone())
-    {
-        output.warning(&format!(
-            "A project with the name {} is already registered at path {}",
-            project_name.cyan(),
-            p.path.cyan()
-        ));
-
-        if input.confirm(
-            "Do you want to forget that project and create this new one?",
-            None,
-        )? {
-            info!("Unregistering previous project...");
-            db_forget_project(p.id.unwrap(), database.clone())?;
-        } else {
-            return Err(project_already_exists(&project_name)
-                .with_suggestion("Use the --no-register flag to create without registering, or choose a different name")
-                .into());
-        }
-    }
-
-    output.progress(
-        format!(
-            "Initializing project {} using template {}...",
-            project_name.cyan(),
-            template.cyan()
-        )
-        .as_str(),
-    );
-
-    let cwd = env::current_dir()?;
-    let project_path = &cwd.join(&project_name);
-
-    if project_path.exists() && project_path.read_dir()?.next().is_some() {
-        output.warning(&format!(
-            "The project path {} already exists and is not empty",
-            project_path.to_str().unwrap_or_default().cyan()
-        ));
-
-        if input.confirm(
-            "Do you want to overwrite the directory? All existing content will be deleted!",
-            None,
-        )? {
-            fs::remove_dir_all(project_path)?;
-        } else {
-            return Err(CliError::new(
-                codes::ERR_PROJECT_ALREADY_EXISTS,
-                "Cannot create project",
-                "The project directory already exists and is not empty",
-            )
-            .with_context(project_path.display().to_string())
-            .into());
-        }
-    }
-
-    fs::create_dir_all(project_path)?;
-
-    if template != DEFAULT_TEMPLATE {
-        if let Some(t) = db_get_template_by_name(template, database.clone())? {
-            let template_path = PathBuf::from(t.path);
-            if !template_path.exists() {
-                return Err(CliError::new(
-                    codes::ERR_VALIDATION_FIELD,
-                    "Template directory does not exist",
-                    "The registered template path is invalid or has been moved",
-                )
-                .with_context(template_path.display().to_string())
-                .into());
-            }
-
-            fs::copy(&template_path, project_path).map_err(|e| {
-                CliError::new(
-                    codes::ERR_TEMPLATE_COPY_FAILED,
-                    format!("Failed to copy template from {}", template_path.display()),
-                    format!("Underlying OS error: {}", e),
-                )
-            })?;
-        } else {
-            return Err(CliError::new(
-                codes::ERR_VALIDATION_FIELD,
-                "Template not found",
-                "The selected template is not registered",
-            )
-            .with_context(template)
-            .with_suggestion("Use 'am template list' to see available templates")
-            .into());
-        }
-    } else {
-        let sources_dir = project_path.join("sources");
-
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_ATTENUATORS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_COLLECTIONS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_EFFECTS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_EVENTS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_PIPELINES))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_RTPC))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_SOUNDBANKS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_SOUNDS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_SWITCH_CONTAINERS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_SWITCHES))?;
-
-        if let Some(file) = Resource::get("default.config.json") {
-            fs::write(sources_dir.join("pc.config.json"), file.data)?;
-        }
-
-        if let Some(file) = Resource::get("default.buses.json") {
-            fs::write(sources_dir.join("pc.buses.json"), file.data)?;
-        }
-
-        if let Some(file) = Resource::get("default.pipeline.json") {
-            fs::write(
-                sources_dir.join(ASSET_DIR_PIPELINES).join("pc.json"),
-                file.data,
-            )?;
-        }
-
-        fs::create_dir_all(project_path.join("build"))?;
-        fs::create_dir_all(project_path.join("data"))?;
-        fs::create_dir_all(project_path.join("plugins"))?;
-
-        let mut amproject = fs::File::create(project_path.join(".amproject"))?;
-
-        let project = &ProjectConfiguration {
-            name: project_name,
-            default_configuration: "pc.config.amconfig".to_string(),
-            build_dir: "build".to_string(),
-            data_dir: "data".to_string(),
-            sources_dir: "sources".to_string(),
-            version: 1,
-        };
-
-        if !no_register {
-            register_project(project, project_path, database)?;
-        }
-
-        amproject.write_all(serde_json::to_string(project)?.as_bytes())?;
-    }
-
-    output.success(
-        json!(format!("Project {} created successfully", name)),
-        None,
-    );
-
-    Ok(())
 }
 
 async fn handle_register_project_command(
@@ -1103,7 +939,7 @@ fn validate_name(name: &str) -> Result<Validation, CustomUserError> {
     }
 }
 
-fn transform_name(name: &str) -> String {
+pub(super) fn transform_name(name: &str) -> String {
     name.to_lowercase().replace([' ', '-'], "_")
 }
 
@@ -1714,8 +1550,14 @@ async fn handle_build_project_command(
     // Step 5: Compile assets to FlatBuffers binaries
     output.progress("Compiling assets...");
 
-    let build_summary =
-        compiler::compile_project(&sources_dir, &build_dir, &sdk, fail_fast, output)?;
+    let build_summary = compiler::compile_project(
+        &current_dir,
+        &sources_dir,
+        &build_dir,
+        &sdk,
+        fail_fast,
+        output,
+    )?;
 
     // Step 6: Copy data files (audio files)
     let data_dir = current_dir.join(&project_config.data_dir);

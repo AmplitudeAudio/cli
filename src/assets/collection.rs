@@ -129,6 +129,7 @@ impl CollectionBuilder {
                 play_mode: CollectionPlayMode::PlayOne,
                 scheduler: Some(SoundSchedulerSettings::default()),
                 sounds: Some(Vec::new()),
+                tags: None,
             },
         }
     }
@@ -334,6 +335,8 @@ impl Asset for Collection {
         }
 
         self.validate_values()?;
+
+        super::validate_tags(self.tags.as_deref())?;
 
         // Cross-asset reference checks (only if validator is available).
         // `Collection.cpp` rejects a collection whose bus is 0 or unknown, and an

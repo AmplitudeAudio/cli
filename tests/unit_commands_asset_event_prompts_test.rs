@@ -82,11 +82,12 @@ async fn test_interactive_create_walks_actions_and_every_optional_field() {
     assert_eq!(
         (
             actions[1].type_,
-            actions[1].targets.clone(),
+            actions[1].parameters.clone(),
             actions[1].active
         ),
-        (EventActionType::Wait, Some(vec![300]), false)
+        (EventActionType::Wait, Some(vec![300.0]), false)
     );
+    assert_eq!(actions[1].targets, Some(vec![]));
     assert_eq!(actions[2].targets, Some(vec![2]));
     assert_flatc(&fx, "ev");
 }
@@ -264,4 +265,47 @@ async fn test_interactive_update_edits_and_removes_actions() {
     assert_eq!(actions.len(), 2);
     assert_eq!(actions[0].targets, Some(vec![102]));
     assert_eq!(actions[1].type_, EventActionType::Stop);
+}
+
+#[tokio::test]
+async fn test_interactive_update_asks_the_position_of_a_seek() {
+    let fx = fixture("ev_up_walk_seek");
+    create_ok(&fx, &["--action", "play:step1"]).await;
+    let input = ScriptedInput::new(
+        &[
+            "Parallel",         // run mode: unchanged
+            "Edit an action",   // menu
+            "0: Play -> step1", // which action
+            "Seek",             // new type
+            "step2 (sound)",    // new target
+            "World",            // scope
+            "Edit an action",
+            "0: Seek -> step2 at 1500 ms",
+            "Seek",  // type: unchanged
+            "World", // scope: unchanged
+            "Done",
+        ],
+        &["1500", "2000"],
+    )
+    .with_confirms(&[
+        false, // another target
+        true,  // active: unchanged
+        false, // change the targets?
+        true,  // active: unchanged
+    ]);
+    let (result, _out) = run_with(
+        &fx,
+        &["update", "ev"],
+        &input,
+        common::fixtures::CaptureOutput::interactive(),
+    )
+    .await;
+    result.unwrap();
+    input.assert_all_consumed();
+
+    let actions = read_event(&fx, "ev").actions.unwrap();
+    assert_eq!(actions[0].type_, EventActionType::Seek);
+    assert_eq!(actions[0].targets, Some(vec![102]));
+    assert_eq!(actions[0].scope, Scope::World);
+    assert_eq!(actions[0].parameters, Some(vec![2000.0]));
 }

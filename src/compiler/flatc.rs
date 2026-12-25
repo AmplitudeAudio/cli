@@ -25,6 +25,8 @@ use flatbuffers::{FlatBufferBuilder, PushAlignment, UOffsetT, VOffsetT, WIPOffse
 use flatbuffers_reflection::reflection::{BaseType, Enum, Field, Object, Schema, root_as_schema};
 use serde_json::Value;
 
+use crate::schema::header;
+
 // Thread-local storage for passing dynamic struct size/alignment to the Push impl.
 // This is needed because Push::size() and Push::alignment() are static methods
 // that cannot access instance data, but we need runtime-determined values for
@@ -35,6 +37,8 @@ thread_local! {
 }
 
 /// Compile a JSON string into FlatBuffers binary format using the given schema.
+///
+/// The asset gets the version of the format of the schema, whatever the JSON says.
 ///
 /// # Arguments
 ///
@@ -55,9 +59,12 @@ pub fn compile_json_to_binary(
         .root_table()
         .context("schema has no root table defined")?;
 
-    let json: Value = serde_json::from_str(json_str).context("failed to parse JSON input")?;
+    let mut json: Value = serde_json::from_str(json_str).context("failed to parse JSON input")?;
 
-    let json_obj = json.as_object().context("JSON root must be an object")?;
+    let json_obj = json
+        .as_object_mut()
+        .context("JSON root must be an object")?;
+    header::stamp(&schema, json_obj)?;
 
     let mut builder = FlatBufferBuilder::with_capacity(1024);
 
@@ -338,6 +345,10 @@ fn build_table<'a>(
                     prebuilt[i] = Some(PrebuiltOffset::from_wip(off));
                 }
             }
+            BaseType::Vector if field.type_().element() == BaseType::Union => {
+                let off = build_union_vector(builder, schema, &field, json_obj, output)?;
+                prebuilt[i] = off;
+            }
             BaseType::Vector | BaseType::Vector64 => {
                 let off = build_vector(builder, schema, &field, json_val, output)?;
                 prebuilt[i] = Some(off);
@@ -603,62 +614,6 @@ fn build_vector<'a>(
                 Ok(PrebuiltOffset::from_wip(off))
             }
         }
-        BaseType::Union => {
-            // Vector of unions: each element is a table whose type is determined
-            // by the companion `<field>_type` vector in the parent JSON.
-            // We build each element as a table based on its resolved variant.
-            let enum_idx = field.type_().index();
-            let union_enum = schema.enums().get(enum_idx as usize);
-
-            let mut offsets: Vec<WIPOffset<flatbuffers::TableFinishedWIPOffset>> =
-                Vec::with_capacity(arr.len());
-
-            for v in arr {
-                // Each element in a union vector is a table.
-                // The type discriminator comes from the companion _type vector,
-                // but we don't have it here. Instead, we look at the JSON object
-                // fields to determine the variant — union vector elements are
-                // typically all the same type, or we pick the first non-NONE variant.
-                // In FlatBuffers JSON, vector-of-union elements are just objects
-                // whose type is implied by the companion _type array.
-                // We need to try each non-NONE variant until one succeeds.
-                let child_json = v.as_object().with_context(|| {
-                    format!("union vector element in '{}' expected object", field.name())
-                })?;
-
-                let mut built = false;
-                let values = union_enum.values();
-                for j in 0..values.len() {
-                    let ev = values.get(j);
-                    if ev.value() == 0 {
-                        continue; // Skip NONE
-                    }
-                    if let Some(ut) = ev.union_type()
-                        && ut.base_type() == BaseType::Obj
-                    {
-                        let obj_idx = ut.index();
-                        let variant_obj = schema.objects().get(obj_idx as usize);
-                        // Try building with this variant's schema
-                        match build_table(builder, schema, &variant_obj, child_json, output) {
-                            Ok(off) => {
-                                offsets.push(off);
-                                built = true;
-                                break;
-                            }
-                            Err(_) => continue,
-                        }
-                    }
-                }
-                if !built {
-                    bail!(
-                        "could not resolve union vector element in field '{}'",
-                        field.name()
-                    );
-                }
-            }
-            let off = builder.create_vector(&offsets);
-            Ok(PrebuiltOffset::from_wip(off))
-        }
         BaseType::UType => {
             // Vector of union type discriminators (e.g., sounds_type).
             // Values are enum variant names or integers, resolved to u8.
@@ -707,6 +662,58 @@ fn build_vector<'a>(
             Ok(PrebuiltOffset::from_wip(off))
         }
     }
+}
+
+/// Build a vector of unions from JSON.
+///
+/// The type of each element is at the same index in the companion `<field>_type` vector.
+/// An empty vector without types is left out: the engine refuses one vector without the other.
+fn build_union_vector(
+    builder: &mut FlatBufferBuilder<'_>,
+    schema: &Schema<'_>,
+    field: &Field<'_>,
+    json_obj: &serde_json::Map<String, Value>,
+    output: &dyn crate::presentation::Output,
+) -> Result<Option<PrebuiltOffset>> {
+    let name = field.name();
+    let type_name = format!("{name}_type");
+    let array = |key: &str| {
+        json_obj
+            .get(key)
+            .and_then(Value::as_array)
+            .with_context(|| format!("field '{name}' needs an array in '{key}'"))
+    };
+    let values = array(name)?;
+    if values.is_empty() && !json_obj.contains_key(&type_name) {
+        return Ok(None);
+    }
+    let types = array(&type_name)?;
+    if values.len() != types.len() {
+        bail!(
+            "field '{name}' has {} element(s), but '{type_name}' has {} type(s)",
+            values.len(),
+            types.len()
+        );
+    }
+
+    let union_enum = schema.enums().get(field.type_().index() as usize);
+    let mut offsets: Vec<WIPOffset<flatbuffers::TableFinishedWIPOffset>> =
+        Vec::with_capacity(values.len());
+    for (value, type_json) in values.iter().zip(types) {
+        let (_, variant) = resolve_union_variant(&union_enum, type_json)?;
+        let table = variant
+            .union_type()
+            .filter(|t| t.base_type() == BaseType::Obj)
+            .with_context(|| format!("'{type_name}' cannot contain '{}'", variant.name()))?;
+        let object = schema.objects().get(table.index() as usize);
+        let child_json = value
+            .as_object()
+            .with_context(|| format!("vector element in '{name}' expected object"))?;
+        offsets.push(build_table(builder, schema, &object, child_json, output)?);
+    }
+    Ok(Some(PrebuiltOffset::from_wip(
+        builder.create_vector(&offsets),
+    )))
 }
 
 /// Build a union value from JSON.

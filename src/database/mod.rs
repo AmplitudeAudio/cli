@@ -129,6 +129,25 @@ pub fn db_create_project(project: &Project, database: Option<Arc<Database>>) -> 
         .map(|_| true)
 }
 
+/// Register a project in place of the one with the id `replaced`, or change nothing.
+pub fn db_replace_project(
+    replaced: Option<i32>,
+    project: &Project,
+    database: Option<Arc<Database>>,
+) -> Result<()> {
+    let db = database.as_ref().context(ERR_DATABASE_NOT_AVAILABLE)?;
+
+    let transaction = db.transaction()?;
+    if let Some(id) = replaced {
+        transaction.execute("DELETE FROM projects WHERE id = $1", [id])?;
+    }
+    transaction.execute(
+        "INSERT INTO projects (name, path) VALUES ($1, $2)",
+        [&project.name, &project.path],
+    )?;
+    transaction.commit()
+}
+
 /// Get a project by name from the database.
 pub fn db_get_project_by_name(
     name: &str,

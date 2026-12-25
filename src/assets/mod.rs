@@ -660,6 +660,19 @@ impl Schema {
     }
 }
 
+/// Rejects the tags the SDK refuses to load.
+fn validate_tags(tags: Option<&[String]>) -> Result<(), ValidationError> {
+    if tags.is_some_and(|tags| tags.iter().any(|tag| tag.is_empty())) {
+        return Err(ValidationError::type_rule_violation(
+            "A tag is empty",
+            "The SDK refuses to load an asset with an empty tag",
+        )
+        .with_suggestion("Remove the empty tag, for example with --tags a,b")
+        .with_field("tags"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

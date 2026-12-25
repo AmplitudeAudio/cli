@@ -149,6 +149,7 @@ const OUT: Option<&str> = Some("output");
 const MIX: Option<&str> = Some("mixer");
 const GAME: Option<&str> = Some("game");
 const HRTF: Option<&str> = Some("hrtf");
+const STREAM: Option<&str> = Some("streaming");
 
 /// Every flag-settable field, in schema order.
 pub const FIELDS: &[FieldSpec] = &[
@@ -335,6 +336,30 @@ pub const FIELDS: &[FieldSpec] = &[
         None,
         Need::Optional,
         "Audio driver name (empty: engine default)",
+    ),
+    spec(
+        STREAM,
+        "buffer_ms",
+        Kind::Uint,
+        Some("500"),
+        Need::Optional,
+        "Decoded audio kept ahead of each streamed sound, in milliseconds",
+    ),
+    spec(
+        STREAM,
+        "prefill_ms",
+        Kind::Uint,
+        Some("60"),
+        Need::Optional,
+        "Decoded audio needed before a streamed sound starts, in milliseconds",
+    ),
+    spec(
+        STREAM,
+        "synchronous",
+        Kind::Bool,
+        Some("false"),
+        Need::Optional,
+        "Decode on the rendering thread (offline rendering only)",
     ),
 ];
 

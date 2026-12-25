@@ -1471,7 +1471,7 @@ async fn test_p0_template_register_valid_template() {
     // Create required files
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -1575,7 +1575,7 @@ async fn test_p0_template_register_name_conflict_without_force() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -1625,7 +1625,7 @@ async fn test_p0_template_register_name_conflict_with_force() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -1677,7 +1677,7 @@ async fn test_p0_template_register_cannot_overwrite_embedded() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -1719,7 +1719,7 @@ async fn test_p1_template_register_uses_manifest_name() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -1763,7 +1763,7 @@ async fn test_p1_template_register_cli_flag_overrides_manifest() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -1805,7 +1805,7 @@ async fn test_p1_template_register_non_interactive_requires_name() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -1858,7 +1858,7 @@ fn test_p0_template_register_cli_json_success() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -1941,7 +1941,7 @@ fn test_p0_template_register_cli_json_missing_name() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -1991,7 +1991,7 @@ fn test_p0_template_register_cli_non_interactive_flag_requires_name() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -2273,7 +2273,7 @@ fn test_p0_template_unregister_cli_json_success() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -2416,7 +2416,7 @@ fn test_p0_template_unregister_cli_non_interactive_requires_force() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -2690,7 +2690,7 @@ fn test_p0_template_unregister_cli_explicit_non_interactive_requires_force() {
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -2768,7 +2768,7 @@ fn test_p0_template_unregister_cli_explicit_non_interactive_with_force_succeeds(
 
     std::fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     std::fs::write(template_path.join("test.buses.json"), "{}").unwrap();

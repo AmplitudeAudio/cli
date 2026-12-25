@@ -30,7 +30,7 @@ use crate::assets::{
 };
 use crate::common::errors::codes::ERR_VALIDATION_FIELD;
 use crate::services::collection_entries::{EntriesPatch, EntrySpec, apply_entries, retag};
-use crate::services::sound::{DEFAULT_GAIN, DEFAULT_PRIORITY, require_bus, unique_id};
+use crate::services::sound::{DEFAULT_GAIN, DEFAULT_PRIORITY, non_empty, require_bus, unique_id};
 
 /// Repeat count of a Random scheduler config that sets only `avoid_repeat` (the schema default).
 const DEFAULT_REPEAT_COUNT: u32 = 1;
@@ -44,6 +44,7 @@ pub struct CollectionValues {
     pub attenuation: u64,
     pub scope: Scope,
     pub fader: String,
+    pub tags: Vec<String>,
     pub gain: RtpcCompatibleValue,
     pub pitch: Option<RtpcCompatibleValue>,
     pub priority: RtpcCompatibleValue,
@@ -79,6 +80,7 @@ impl CollectionValues {
                 .fader
                 .clone()
                 .unwrap_or_else(|| FaderAlgorithm::Linear.to_string()),
+            tags: patch.tags.clone().unwrap_or_default(),
             gain: patch
                 .gain
                 .clone()
@@ -124,6 +126,7 @@ pub fn build_collection(
         .play_mode(values.play_mode)
         .build();
     collection.fader = Some(values.fader);
+    collection.tags = non_empty(&values.tags);
     collection.pitch = values.pitch;
     collection.scheduler = Some(values.scheduler);
     collection.sounds = Some(sounds);
@@ -140,6 +143,8 @@ pub struct CollectionPatch {
     pub attenuation: Option<u64>,
     pub scope: Option<Scope>,
     pub fader: Option<String>,
+    /// An empty list removes the tags.
+    pub tags: Option<Vec<String>>,
     pub gain: Option<RtpcCompatibleValue>,
     pub pitch: Option<RtpcCompatibleValue>,
     pub priority: Option<RtpcCompatibleValue>,
@@ -183,6 +188,7 @@ impl CollectionPatch {
             ("pitch", self.pitch.is_some()),
             ("scope", self.scope.is_some()),
             ("fader", self.fader.is_some()),
+            ("tags", self.tags.is_some()),
             ("avoid_repeat", self.avoid_repeat.is_some()),
             ("repeat_count", self.repeat_count.is_some()),
             ("end_behavior", self.end_behavior.is_some()),
@@ -289,6 +295,9 @@ pub fn apply_patch(
     }
     if let Some(fader) = &patch.fader {
         collection.fader = Some(fader.clone());
+    }
+    if let Some(tags) = &patch.tags {
+        collection.tags = non_empty(tags);
     }
     if let Some(gain) = &patch.gain {
         collection.gain = Some(gain.clone());

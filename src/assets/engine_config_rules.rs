@@ -176,10 +176,13 @@ pub fn validate_engine_config(config: &Value) -> Result<(), ValidationError> {
         "game",
         "Schema (required); the engine reads game.* without a null check",
     )?;
-    if let Some(hrtf) = config.get("hrtf")
-        && !hrtf.is_object()
-    {
-        return Err(violation("hrtf must be a table".into(), "Schema type"));
+    for section in ["hrtf", "streaming"] {
+        if config.get(section).is_some_and(|value| !value.is_object()) {
+            return Err(violation(
+                format!("{section} must be a table"),
+                "Schema type",
+            ));
+        }
     }
     require_text(
         config,

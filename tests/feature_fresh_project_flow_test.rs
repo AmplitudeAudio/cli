@@ -26,9 +26,11 @@ use std::path::{Path, PathBuf};
 
 use am::app::{App, Commands};
 use am::common::errors::{as_cli_error, codes};
-use am::input::NonInteractiveInput;
+use am::database::db_get_project_by_name;
+use am::input::{Input, NonInteractiveInput};
 use clap::Parser;
 use common::fixtures::{CaptureOutput, MigratedDatabaseFixture};
+use common::scripted_input::ScriptedInput;
 use serde_json::Value;
 
 struct CwdGuard(Option<PathBuf>);
@@ -65,19 +67,30 @@ impl Flow {
 
     /// Runs `am <args>` from `dir`, returning the result and what was printed.
     async fn am_in(&self, dir: &Path, args: &[&str]) -> (anyhow::Result<()>, CaptureOutput) {
+        self.am_with(dir, args, &NonInteractiveInput).await
+    }
+
+    async fn am_with(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        input: &dyn Input,
+    ) -> (anyhow::Result<()>, CaptureOutput) {
         let mut argv = vec!["am"];
         argv.extend_from_slice(args);
         let command = App::try_parse_from(argv).expect("should parse").command;
         let output = CaptureOutput::json();
         let _cwd = CwdGuard::enter(dir);
         let db = Some(self.db.database());
-        let input = NonInteractiveInput;
         let result = match &command {
             Commands::Asset { command } => {
-                am::commands::asset::handler(command, db, &input, &output).await
+                am::commands::asset::handler(command, db, input, &output).await
             }
             Commands::Project { command } => {
-                am::commands::project::handler(command, db, &input, &output).await
+                am::commands::project::handler(command, db, input, &output).await
+            }
+            Commands::Template { command } => {
+                am::commands::template::handler(command, db, input, &output).await
             }
             _ => panic!("unexpected command"),
         };
@@ -279,4 +292,403 @@ async fn test_build_compiles_the_files_in_the_sources_dir() {
         build.join("pipelines/pc.ampipeline").exists(),
         "the template pipeline builds to the file its config names"
     );
+}
+
+/// A project of the default template, turned into a template named `studio`.
+async fn flow_with_custom_template() -> (Flow, PathBuf) {
+    let flow = fresh_project().await;
+    let template = flow.workspace.path().join("studio_template");
+    std::fs::rename(flow.project(), &template).unwrap();
+    // The bus and engine config files can be at the root of a template, or in its sources.
+    std::fs::rename(
+        template.join("sources/pc.buses.json"),
+        template.join("pc.buses.json"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(template.join("data/ui")).unwrap();
+    std::fs::write(template.join("data/ui/click.wav"), b"audio").unwrap();
+    std::fs::write(template.join("template.json"), r#"{"name": "studio"}"#).unwrap();
+    std::fs::create_dir_all(template.join(".git")).unwrap();
+    std::fs::write(template.join(".git/HEAD"), b"ref").unwrap();
+    std::fs::write(template.join("build/old.amsound"), b"stale").unwrap();
+    edit_amproject(&template, "studio_key", "kept");
+
+    let (result, _) = flow.register_template(&template).await;
+    result.unwrap();
+    (flow, template)
+}
+
+fn edit_amproject(project: &Path, key: &str, value: &str) {
+    let path = project.join(".amproject");
+    let mut config = read_json(&path);
+    config[key] = value.into();
+    std::fs::write(path, config.to_string()).unwrap();
+}
+
+fn set_readonly(path: &Path, readonly: bool) {
+    let mut permissions = std::fs::metadata(path).unwrap().permissions();
+    permissions.set_readonly(readonly);
+    std::fs::set_permissions(path, permissions).unwrap();
+}
+
+/// Answers yes to "forget that project" and to "overwrite the directory".
+fn accept() -> ScriptedInput {
+    ScriptedInput::new(&[], &[]).with_confirms(&[true, true])
+}
+
+const INIT_FROM_STUDIO: [&str; 5] = ["project", "init", "My-Game", "--template", "studio"];
+
+impl Flow {
+    async fn register_template(&self, path: &Path) -> (anyhow::Result<()>, CaptureOutput) {
+        let args = ["template", "register", path.to_str().unwrap()];
+        self.am_in(self.workspace.path(), &args).await
+    }
+
+    fn is_registered(&self, name: &str) -> bool {
+        db_get_project_by_name(name, Some(self.db.database()))
+            .unwrap()
+            .is_some()
+    }
+
+    /// Creates `my_game` from the template, with a file of the user in it.
+    async fn my_game_with_work(&self) -> PathBuf {
+        self.am_in(self.workspace.path(), &INIT_FROM_STUDIO)
+            .await
+            .0
+            .unwrap();
+        let work = self.workspace.path().join("my_game/work.txt");
+        std::fs::write(&work, b"work").unwrap();
+        work
+    }
+
+    /// The temporary directories of `init`, which must never be left behind.
+    fn leftovers(&self) -> Vec<String> {
+        std::fs::read_dir(self.workspace.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with('.'))
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn test_init_from_a_custom_template_creates_a_working_project() {
+    let (flow, template) = flow_with_custom_template().await;
+    let pipeline = Path::new("sources/pipelines/pc.json");
+    set_readonly(&template.join(pipeline), true);
+    let (result, _) = flow.am_in(flow.workspace.path(), &INIT_FROM_STUDIO).await;
+    set_readonly(&template.join(pipeline), false);
+    result.unwrap();
+
+    let project = flow.workspace.path().join("my_game");
+    assert_eq!(
+        std::fs::read(project.join("data/ui/click.wav")).unwrap(),
+        b"audio"
+    );
+    let copied = std::fs::metadata(project.join(pipeline)).unwrap();
+    assert!(!copied.permissions().readonly());
+    for skipped in ["template.json", ".git", "build/old.amsound"] {
+        assert!(!project.join(skipped).exists(), "{skipped}");
+    }
+
+    let config = read_json(&project.join(".amproject"));
+    assert_eq!(config["name"], "my_game");
+    assert_eq!(config["studio_key"], "kept");
+    assert_eq!(read_json(&template.join(".amproject"))["name"], "game");
+    assert!(flow.is_registered("my_game"));
+    assert_eq!(flow.leftovers(), Vec::<String>::new());
+
+    for args in [
+        &["asset", "bus", "create", "sfx"][..],
+        &["project", "validate"],
+        &["project", "build"],
+    ] {
+        let (result, _) = flow.am_in(&project, args).await;
+        result.unwrap_or_else(|e| panic!("{args:?}: {e:#}"));
+    }
+    for compiled in [
+        "pc.config.amconfig",
+        "pc.buses.ambus",
+        "pipelines/pc.ampipeline",
+    ] {
+        assert!(project.join("build").join(compiled).exists(), "{compiled}");
+    }
+}
+
+#[tokio::test]
+async fn test_build_prefers_the_config_files_of_the_sources() {
+    let flow = fresh_project().await;
+    let root_file = flow.project().join("pc.buses.json");
+    std::fs::write(&root_file, "not json").unwrap();
+    compiler_build(&flow).await;
+    assert!(flow.project().join("build/pc.buses.ambus").exists());
+}
+
+/// Builds without the validation step, which refuses the broken file on its own.
+async fn compiler_build(flow: &Flow) {
+    let sdk = am::config::sdk::discover_sdk().expect("AM_SDK_PATH must point at an SDK");
+    let project = flow.project();
+    let (sources, build) = (flow.sources(), project.join("build"));
+    let output = CaptureOutput::json();
+    am::compiler::compile_project(&project, &sources, &build, &sdk, true, &output).unwrap();
+}
+
+#[tokio::test]
+async fn test_any_project_can_be_a_template() {
+    let flow = fresh_project().await;
+    std::fs::write(
+        flow.project().join("template.json"),
+        r#"{"name": "studio"}"#,
+    )
+    .unwrap();
+    let (result, _) = flow.register_template(&flow.project()).await;
+    result.unwrap();
+    let (result, _) = flow.am_in(flow.workspace.path(), &INIT_FROM_STUDIO).await;
+    result.unwrap();
+    assert!(flow.is_registered("my_game"));
+}
+
+#[tokio::test]
+async fn test_a_template_with_a_bad_amproject_is_refused() {
+    let (flow, template) = flow_with_custom_template().await;
+    let valid = std::fs::read(template.join(".amproject")).unwrap();
+    let absolute = flow.workspace.path().to_string_lossy().to_string();
+    for (key, value) in [
+        ("data_dir", "../outside"),
+        ("sources_dir", absolute.as_str()),
+        ("build_dir", ""),
+        ("build_dir", "."),
+        ("build_dir", "sources"),
+        ("sources_dir", "./build/sources"),
+        ("data_dir", "build/data"),
+    ] {
+        edit_amproject(&template, key, value);
+        let error = flow.register_template(&template).await.0.unwrap_err();
+        let code = code_of(&error);
+        assert_eq!(
+            code,
+            codes::ERR_INVALID_TEMPLATE_STRUCTURE,
+            "{key}: {value}"
+        );
+        std::fs::write(template.join(".amproject"), &valid).unwrap();
+    }
+
+    std::fs::write(
+        template.join(".amproject"),
+        r#"{"name": "t", "version": 1}"#,
+    )
+    .unwrap();
+    let error = flow.register_template(&template).await.0.unwrap_err();
+    assert!(
+        error.to_string().contains("default_configuration"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn test_init_does_not_register_a_custom_template_project_when_told_not_to() {
+    let (flow, _) = flow_with_custom_template().await;
+    let mut args = INIT_FROM_STUDIO.to_vec();
+    args.push("--no-register");
+    flow.am_in(flow.workspace.path(), &args).await.0.unwrap();
+    assert!(!flow.is_registered("my_game"));
+}
+
+#[tokio::test]
+async fn test_init_replaces_an_existing_project_when_accepted() {
+    let (flow, _) = flow_with_custom_template().await;
+    let work = flow.my_game_with_work().await;
+    let input = accept();
+    let (result, _) = flow
+        .am_with(flow.workspace.path(), &INIT_FROM_STUDIO, &input)
+        .await;
+    result.unwrap();
+    input.assert_all_consumed();
+    assert!(!work.exists());
+    assert!(flow.is_registered("my_game"));
+    assert_eq!(flow.leftovers(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn test_init_refused_at_the_second_question_changes_nothing() {
+    let (flow, _) = flow_with_custom_template().await;
+    let work = flow.my_game_with_work().await;
+    let input = ScriptedInput::new(&[], &[]).with_confirms(&[true, false]);
+    let (result, _) = flow
+        .am_with(flow.workspace.path(), &INIT_FROM_STUDIO, &input)
+        .await;
+    assert!(result.is_err());
+    assert!(work.exists());
+    assert!(flow.is_registered("my_game"));
+}
+
+#[tokio::test]
+async fn test_init_from_an_unusable_template_keeps_the_existing_project() {
+    let (flow, template) = flow_with_custom_template().await;
+    let workspace = flow.workspace.path();
+    let work = flow.my_game_with_work().await;
+    let check = async |step: &str| {
+        let (result, _) = flow.am_with(workspace, &INIT_FROM_STUDIO, &accept()).await;
+        assert!(result.is_err(), "{step}");
+        assert!(work.exists(), "{step}");
+        assert!(flow.is_registered("my_game"), "{step}");
+        assert_eq!(flow.leftovers(), Vec::<String>::new(), "{step}");
+    };
+
+    let unreadable = make_unreadable(&template.join("sources/unreadable.json"));
+    check("a file that cannot be copied").await;
+    drop(unreadable);
+
+    std::fs::write(template.join(".amproject"), r#"{"name": "studio"}"#).unwrap();
+    check("an incomplete .amproject").await;
+    std::fs::rename(&template, workspace.join("moved")).unwrap();
+    check("a template that is gone").await;
+}
+
+#[tokio::test]
+async fn test_init_puts_the_project_back_when_it_cannot_register() {
+    let (flow, _) = flow_with_custom_template().await;
+    let work = flow.my_game_with_work().await;
+    let workspace = flow.workspace.path();
+    let run_sql = |sql: &str| {
+        flow.db
+            .database()
+            .prepare(sql)
+            .unwrap()
+            .execute([])
+            .unwrap();
+    };
+
+    run_sql(
+        "CREATE TRIGGER refuse BEFORE INSERT ON projects BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    );
+    let (result, _) = flow.am_with(workspace, &INIT_FROM_STUDIO, &accept()).await;
+    assert!(result.is_err());
+    assert!(work.exists());
+    assert!(flow.is_registered("my_game"));
+    assert_eq!(flow.leftovers(), Vec::<String>::new());
+
+    let other = ["project", "init", "other", "--template", "studio"];
+    let (result, _) = flow.am_with(workspace, &other, &accept()).await;
+    assert!(result.is_err());
+    assert!(!workspace.join("other").exists());
+
+    run_sql("ALTER TABLE projects RENAME TO unavailable");
+    let (result, _) = flow.am_with(workspace, &INIT_FROM_STUDIO, &accept()).await;
+    assert!(result.is_err());
+    assert!(work.exists());
+}
+
+#[tokio::test]
+async fn test_init_never_uses_what_an_interrupted_run_left() {
+    let (flow, _) = flow_with_custom_template().await;
+    let work = flow.my_game_with_work().await;
+    let workspace = flow.workspace.path();
+    for role in ["new", "old"] {
+        let left = workspace.join(format!(".my_game.{role}-{}", std::process::id()));
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::write(left.join("ghost.json"), "{}").unwrap();
+    }
+    let (result, _) = flow.am_with(workspace, &INIT_FROM_STUDIO, &accept()).await;
+    result.unwrap();
+    assert!(!work.exists());
+    assert!(!workspace.join("my_game/ghost.json").exists());
+    assert_eq!(flow.leftovers().len(), 2);
+}
+
+#[tokio::test]
+async fn test_init_copies_a_link_to_the_existing_project_once() {
+    let (flow, template) = flow_with_custom_template().await;
+    flow.my_game_with_work().await;
+    let workspace = flow.workspace.path();
+    link_directory(&workspace.join("my_game"), &template.join("data/previous"));
+    let (result, _) = flow.am_with(workspace, &INIT_FROM_STUDIO, &accept()).await;
+    result.unwrap();
+
+    let previous = workspace.join("my_game/data/previous");
+    assert_eq!(std::fs::read(previous.join("work.txt")).unwrap(), b"work");
+    assert!(!previous.join("data/previous").exists());
+}
+
+#[tokio::test]
+async fn test_init_refuses_a_project_path_that_links_into_the_template() {
+    let (flow, template) = flow_with_custom_template().await;
+    let workspace = flow.workspace.path();
+    link_directory(&template.join("data"), &workspace.join("my_game"));
+    let (result, _) = flow.am_with(workspace, &INIT_FROM_STUDIO, &accept()).await;
+    assert_eq!(code_of(&result.unwrap_err()), codes::ERR_VALIDATION_FIELD);
+    assert!(template.join("data/ui/click.wav").exists());
+}
+
+/// A junction, which needs no special rights.
+#[cfg(windows)]
+fn link_directory(target: &Path, link: &Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        // It takes a '/' for the start of an option.
+        .args([link, target].map(|path| path.components().collect::<PathBuf>()))
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[cfg(unix)]
+fn link_directory(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// A file that another program has locked.
+#[cfg(windows)]
+fn make_unreadable(path: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .share_mode(0)
+        .open(path)
+        .unwrap()
+}
+
+/// A link to a file that does not exist.
+#[cfg(unix)]
+fn make_unreadable(path: &Path) {
+    std::os::unix::fs::symlink("missing", path).unwrap();
+}
+
+#[tokio::test]
+async fn test_init_refuses_to_mix_the_project_with_its_template() {
+    let (flow, template) = flow_with_custom_template().await;
+    let workspace = flow.workspace.path();
+
+    let (result, _) = flow.am_with(&template, &INIT_FROM_STUDIO, &accept()).await;
+    assert_eq!(code_of(&result.unwrap_err()), codes::ERR_VALIDATION_FIELD);
+    assert!(!template.join("my_game").exists());
+
+    let same = ["project", "init", "studio_template", "--template", "studio"];
+    let (result, _) = flow.am_with(workspace, &same, &accept()).await;
+    assert_eq!(code_of(&result.unwrap_err()), codes::ERR_VALIDATION_FIELD);
+
+    // The template inside the project to replace.
+    let nested = workspace.join("my_game/studio_template");
+    std::fs::create_dir_all(workspace.join("my_game")).unwrap();
+    std::fs::rename(&template, &nested).unwrap();
+    let mut args = vec!["template", "register", "--force"];
+    args.push(nested.to_str().unwrap());
+    flow.am_in(workspace, &args).await.0.unwrap();
+    let (result, _) = flow.am_with(workspace, &INIT_FROM_STUDIO, &accept()).await;
+    assert_eq!(code_of(&result.unwrap_err()), codes::ERR_VALIDATION_FIELD);
+    assert!(nested.join("data/ui/click.wav").exists());
+}
+
+#[tokio::test]
+async fn test_init_refuses_a_name_that_is_a_path() {
+    let flow = fresh_project().await;
+    for name in ["..", "a/b"] {
+        let args = ["project", "init", name, "--template", "default"];
+        let (result, _) = flow.am_with(&flow.sources(), &args, &accept()).await;
+        assert_eq!(code_of(&result.unwrap_err()), codes::ERR_VALIDATION_FIELD);
+    }
+    assert!(flow.project().join(".amproject").exists());
 }

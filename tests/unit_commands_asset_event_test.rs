@@ -111,7 +111,7 @@ async fn test_create_with_every_action_type_is_accepted_by_flatc_and_round_trips
             "--action",
             "stop:crowd,scope=entity",
             "--action",
-            "seek:step1",
+            "seek:step1,position=1500.5",
             "--action",
             "mute-bus:sfx,music_bus",
             "--action",
@@ -146,8 +146,11 @@ async fn test_create_with_every_action_type_is_accepted_by_flatc_and_round_trips
     assert!(!actions[1].active);
     assert_eq!(actions[1].scope, Scope::Entity, "scope defaults to Entity");
     assert_eq!(actions[3].scope, Scope::Entity);
+    assert_eq!(actions[4].parameters, Some(vec![1500.5]));
+    assert_eq!(actions[0].parameters, None);
     assert_eq!(actions[5].targets, Some(vec![2, 3]));
-    assert_eq!(actions[7].targets, Some(vec![500]));
+    assert_eq!(actions[7].targets, Some(vec![]));
+    assert_eq!(actions[7].parameters, Some(vec![500.0]));
 
     let raw = read_raw(&fx, "ev");
     assert_eq!(raw["actions"][0]["type"], "Play");
@@ -309,10 +312,11 @@ async fn test_create_wait_takes_milliseconds() {
     let fx = fixture("ev_wait");
     create_ok(&fx, &["--action", "wait:1500", "--action", "wait:0"]).await;
     let actions = read_event(&fx, "ev").actions.unwrap();
-    assert_eq!(actions[0].targets, Some(vec![1500]));
-    assert_eq!(actions[1].targets, Some(vec![0]));
+    assert_eq!(actions[0].parameters, Some(vec![1500.0]));
+    assert_eq!(actions[1].parameters, Some(vec![0.0]));
+    assert_eq!(actions[0].targets, Some(vec![]));
 
-    for bad in ["wait:soon", "wait:-5", "wait:"] {
+    for bad in ["wait:soon", "wait:-5", "wait:", "wait:5,6"] {
         let (result, _) = run(
             &fx,
             &["create", "bad", "--action", bad],
@@ -325,6 +329,38 @@ async fn test_create_wait_takes_milliseconds() {
             codes::ERR_VALIDATION_FIELD,
             "{bad}"
         );
+    }
+}
+
+#[tokio::test]
+async fn test_create_seek_needs_a_position_and_no_other_action_takes_one() {
+    let fx = fixture("ev_seek");
+    create_ok(&fx, &["--action", "seek:step1,position=0"]).await;
+    let actions = read_event(&fx, "ev").actions.unwrap();
+    assert_eq!(actions[0].parameters, Some(vec![0.0]));
+
+    for bad in [
+        "seek:step1",
+        "seek:step1,position=soon",
+        "seek:step1,position=-5",
+        "seek:step1,position=inf",
+        "play:step1,position=5",
+        "wait:500,position=5",
+    ] {
+        let (result, _) = run(
+            &fx,
+            &["create", "bad", "--action", bad],
+            &NonInteractiveInput,
+        )
+        .await;
+        let err = result.expect_err(bad);
+        assert!(format!("{err:#}").contains("position"), "{bad}: {err:#}");
+        assert_eq!(
+            as_cli_error(&err).unwrap().code,
+            codes::ERR_VALIDATION_FIELD,
+            "{bad}"
+        );
+        assert!(!event_path(&fx, "bad").exists(), "{bad}");
     }
 }
 
@@ -465,7 +501,8 @@ async fn test_create_from_json_resolves_names_ids_and_settings() {
         json!([
             {"type": "Play", "targets": ["step1", 102, "collection:boom"], "scope": "World"},
             {"type": "MuteBus", "targets": ["sfx"], "active": false},
-            {"type": "Wait", "targets": [250]}
+            {"type": "Wait", "parameters": [250]},
+            {"type": "Seek", "targets": ["step1"], "parameters": [700]}
         ])
         .to_string(),
     )
@@ -475,7 +512,8 @@ async fn test_create_from_json_resolves_names_ids_and_settings() {
     assert_eq!(actions[0].targets, Some(vec![101, 102, 203]));
     assert_eq!(actions[0].scope, Scope::World);
     assert!(!actions[1].active);
-    assert_eq!(actions[2].targets, Some(vec![250]));
+    assert_eq!(actions[2].parameters, Some(vec![250.0]));
+    assert_eq!(actions[3].parameters, Some(vec![700.0]));
     assert_flatc(&fx, "ev");
 }
 
@@ -513,6 +551,25 @@ async fn test_create_from_json_rejects_bad_files() {
         (r#"[{"type": "Play", "targets": [true]}]"#, "target"),
         (r#"[{"type": "Play", "targets": ["nope"]}]"#, "nope"),
         (r#"[{"type": "Play", "targets": [999]}]"#, "999"),
+        (r#"[{"type": "Seek", "targets": [101]}]"#, "position"),
+        (
+            r#"[{"type": "Seek", "targets": [101], "parameters": [-1]}]"#,
+            "position",
+        ),
+        (
+            r#"[{"type": "Seek", "targets": [101], "parameters": "1"}]"#,
+            "list of numbers",
+        ),
+        (
+            r#"[{"type": "Play", "targets": [101], "parameters": [1]}]"#,
+            "do not have parameters",
+        ),
+        (r#"[{"type": "Wait", "targets": [500]}]"#, "'parameters'"),
+        (r#"[{"type": "Wait"}]"#, "duration"),
+        (
+            r#"[{"type": "Seek", "targets": [101], "parameters": [1, 2]}]"#,
+            "one parameter",
+        ),
     ] {
         std::fs::write(&file, body).unwrap();
         let (result, _) = run(

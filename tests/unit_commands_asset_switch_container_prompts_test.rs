@@ -42,6 +42,24 @@ async fn test_interactive_update_accepting_everything_changes_nothing() {
 }
 
 #[tokio::test]
+async fn test_interactive_update_changes_the_tags() {
+    let fx = fixture("scp_tags");
+    rich_container(&fx).await;
+    let mut selects = KEEP_FOUR.to_vec();
+    selects.extend(["World", "Linear", "UpdateOnPlay", "None", "wood"]);
+    let input =
+        ScriptedInput::new(&selects, &["steps"]).with_confirms(&[false, false, false, false, true]);
+    let (result, _) = run(&fx, &["update", "steps"], &input).await;
+    result.unwrap();
+    input.assert_all_consumed();
+    assert!(input.saw_prompt("Change tags? (current: none)"));
+    assert_eq!(
+        read_container(&fx, "steps").tags,
+        Some(vec!["steps".to_string()])
+    );
+}
+
+#[tokio::test]
 async fn test_interactive_update_repairs_a_legacy_container() {
     let fx = fixture("scp_legacy");
     fx.write_asset_json(

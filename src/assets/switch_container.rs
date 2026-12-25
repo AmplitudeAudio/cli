@@ -100,6 +100,7 @@ impl SwitchContainerBuilder {
                 default_switch_state: NO_REFERENCE,
                 entries: Some(Vec::new()),
                 update_behavior: SwitchContainerUpdateBehavior::UpdateOnPlay,
+                tags: None,
             },
         }
     }
@@ -244,6 +245,8 @@ impl Asset for SwitchContainer {
             .with_suggestion("Set the 'switch_group' field to a valid Switch ID")
             .with_field("switch_group"));
         }
+
+        super::validate_tags(self.tags.as_deref())?;
 
         // Cross-asset references and the checks the SDK performs when it loads the definition.
         if let Some(validator) = &context.validator {
