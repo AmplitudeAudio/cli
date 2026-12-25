@@ -343,6 +343,7 @@ fn test_generated_event_definition_roundtrip() {
             active: true,
             scope: generated::Scope::Entity,
             targets: Some(vec![12345]),
+            parameters: None,
         }]),
     };
 

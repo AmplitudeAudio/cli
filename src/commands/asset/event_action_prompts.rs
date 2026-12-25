@@ -19,13 +19,14 @@
 use anyhow::Result;
 use inquire::validator::Validation;
 
-use crate::assets::event_actions::new_action;
+use crate::assets::event_actions::{milliseconds, new_action};
 use crate::assets::generated::{EventActionDefinition, EventActionType};
 use crate::assets::{AssetType, ProjectValidator};
 use crate::forms::pick::pick_reference;
 use crate::forms::references::{RefRule, rule_for};
 use crate::input::{Input, select_index};
 
+use super::event_action_parse::parse_milliseconds;
 use super::sound_prompts::{SCOPE_LABELS, SCOPES, ask_bool, ask_choice, to_labels};
 
 /// The action types a user can pick (None does nothing, so it is not offered).
@@ -58,6 +59,7 @@ fn uses_scope(type_: EventActionType) -> bool {
             | EventActionType::Pause
             | EventActionType::Resume
             | EventActionType::Stop
+            | EventActionType::Seek
     )
 }
 
@@ -70,29 +72,39 @@ fn target_rule(type_: EventActionType) -> Result<RefRule> {
     Ok(RefRule { target, ..rule })
 }
 
-fn prompt_duration(input: &dyn Input, current: Option<u64>) -> Result<u64> {
+/// Asks the parameters of an action of `type_`: the position of a Seek or the duration
+/// of a Wait. The other types have none.
+fn prompt_parameters(
+    input: &dyn Input,
+    type_: EventActionType,
+    current: Option<f32>,
+) -> Result<Option<Vec<f32>>> {
+    let (message, default) = match type_ {
+        EventActionType::Seek => ("Position in milliseconds", 0.0),
+        EventActionType::Wait => ("Wait duration in milliseconds", 500.0),
+        _ => return Ok(None),
+    };
     let text = input.prompt_text(
-        "Wait duration in milliseconds",
-        Some(&current.unwrap_or(500).to_string()),
+        message,
+        Some(&current.unwrap_or(default).to_string()),
         None,
-        Some(&|value: &str| match value.trim().parse::<u64>() {
+        Some(&|value: &str| match parse_milliseconds(value) {
             Ok(_) => Ok(Validation::Valid),
             Err(_) => Ok(Validation::Invalid("Must be a non-negative number".into())),
         }),
     )?;
-    Ok(text.trim().parse()?)
+    Ok(Some(vec![parse_milliseconds(&text)?]))
 }
 
 /// Picks the targets of an action of `type_`: one or more objects of the kinds it can
-/// target, or the duration of a Wait.
+/// target, or nothing when it has no targets.
 pub fn prompt_targets(
     input: &dyn Input,
     validator: &ProjectValidator,
     type_: EventActionType,
-    current_wait: Option<u64>,
 ) -> Result<Vec<u64>> {
-    if type_ == EventActionType::Wait {
-        return Ok(vec![prompt_duration(input, current_wait)?]);
+    if type_.target_kinds().is_none() {
+        return Ok(Vec::new());
     }
     let rule = target_rule(type_)?;
     let mut targets: Vec<u64> = Vec::new();
@@ -108,14 +120,16 @@ pub fn prompt_targets(
     }
 }
 
-/// Asks the type and targets of a new action; `active` and `scope` keep their defaults.
+/// Asks the type, targets and parameters of a new action; `active` and `scope` keep their defaults.
 pub fn prompt_action(
     input: &dyn Input,
     validator: &ProjectValidator,
 ) -> Result<EventActionDefinition> {
     let type_ = TYPES[select_index(input, "Action type", &to_labels(&TYPE_LABELS))?];
-    let targets = prompt_targets(input, validator, type_, None)?;
-    Ok(new_action(type_, targets))
+    let targets = prompt_targets(input, validator, type_)?;
+    let mut action = new_action(type_, targets);
+    action.parameters = prompt_parameters(input, type_, None)?;
+    Ok(action)
 }
 
 /// Asks the actions of a new event: at least one, then as many as the user wants.
@@ -155,25 +169,24 @@ pub fn describe_action(
     action: &EventActionDefinition,
 ) -> String {
     let targets = action.targets.as_deref().unwrap_or(&[]);
-    let shown = if action.type_ == EventActionType::Wait {
-        targets
-            .iter()
-            .map(|ms| format!("{ms} ms"))
-            .collect::<Vec<_>>()
-    } else {
-        targets
-            .iter()
-            .map(|id| {
-                action
-                    .type_
-                    .target_kinds()
-                    .and_then(|kinds| validator.resolve(kinds, *id))
-                    .map_or_else(|| id.to_string(), |r| r.name)
-            })
-            .collect()
+    let names: Vec<String> = targets
+        .iter()
+        .map(|id| {
+            action
+                .type_
+                .target_kinds()
+                .and_then(|kinds| validator.resolve(kinds, *id))
+                .map_or_else(|| id.to_string(), |r| r.name)
+        })
+        .collect();
+    let names = names.join(", ");
+    let shown = match milliseconds(action) {
+        Some(ms) if action.type_ == EventActionType::Wait => format!("{ms} ms"),
+        Some(ms) => format!("{names} at {ms} ms"),
+        None => names,
     };
     let state = if action.active { "" } else { " (inactive)" };
-    format!("{index}: {:?} -> {}{state}", action.type_, shown.join(", "))
+    format!("{index}: {:?} -> {shown}{state}", action.type_)
 }
 
 /// Walks one existing action field by field with its current values.
@@ -186,20 +199,18 @@ pub fn edit_action(
     let new_type = ask_choice(input, "Action type", &to_labels(&TYPE_LABELS), current_type)?
         .map_or(action.type_, |i| TYPES[i]);
 
-    let wait = action.targets.as_deref().and_then(|t| t.first().copied());
     // Other kinds of target are invalid for another type, so a type change re-asks them.
-    let change_targets =
-        new_type != action.type_ || input.confirm("Change the targets?", Some(false))?;
+    let change_targets = new_type != action.type_
+        || (new_type.target_kinds().is_some()
+            && input.confirm("Change the targets?", Some(false))?);
     let targets = if change_targets {
-        prompt_targets(
-            input,
-            validator,
-            new_type,
-            wait.filter(|_| action.type_ == EventActionType::Wait),
-        )?
+        prompt_targets(input, validator, new_type)?
     } else {
         action.targets.clone().unwrap_or_default()
     };
+
+    let current = milliseconds(action).filter(|_| new_type == action.type_);
+    let parameters = prompt_parameters(input, new_type, current)?;
 
     let active = ask_bool(input, "Active", action.active)?.unwrap_or(action.active);
     let scope = if uses_scope(new_type) {
@@ -215,6 +226,7 @@ pub fn edit_action(
         active,
         scope,
         targets: Some(targets),
+        parameters,
     })
 }
 

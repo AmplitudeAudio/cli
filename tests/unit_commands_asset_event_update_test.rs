@@ -67,7 +67,7 @@ async fn test_update_add_and_remove_actions_keep_the_others() {
             "--add-action",
             "unmute-bus:music_bus,active=false",
             "--add-action",
-            "seek:collection:boom,scope=world",
+            "seek:collection:boom,scope=world,position=250",
         ],
         &NonInteractiveInput,
         CaptureOutput::json(),
@@ -85,6 +85,7 @@ async fn test_update_add_and_remove_actions_keep_the_others() {
     assert!(!after[3].active);
     assert_eq!(after[4].targets, Some(vec![203]));
     assert_eq!(after[4].scope, Scope::World);
+    assert_eq!(after[4].parameters, Some(vec![250.0]));
     assert_eq!(
         out.last_success().unwrap()["updated_fields"],
         json!(["actions"])
@@ -113,7 +114,7 @@ async fn test_update_action_flags_replace_all_actions() {
     let actions = read_event(&fx, "ev").actions.unwrap();
     assert_eq!(actions.len(), 2);
     assert_eq!(actions[0].type_, EventActionType::Pause);
-    assert_eq!(actions[1].targets, Some(vec![5]));
+    assert_eq!(actions[1].parameters, Some(vec![5.0]));
 
     let file = fx.project_root().join("actions.json");
     std::fs::write(

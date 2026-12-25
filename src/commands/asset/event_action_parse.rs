@@ -26,15 +26,15 @@ use crate::forms::references::{PLAYBACK_TARGETS, RefTarget};
 use super::sound_args::parse_scope;
 
 /// Action settings (besides the targets) the compact syntax accepts.
-pub const SETTING_KEYS: &[&str] = &["active", "scope"];
+pub const SETTING_KEYS: &[&str] = &["active", "scope", "position"];
 
 /// The action type names as written in flags, in schema order.
 pub const CLI_TYPE_NAMES: &str =
     "none, play, pause, resume, stop, seek, mute-bus, unmute-bus, wait";
 
 /// The syntax reminder attached to action errors.
-pub const SYNTAX: &str = "Action syntax: TYPE:TARGET[,TARGET...][,active=BOOL][,scope=world|entity] \
-(e.g. play:step1,crowd or mute-bus:sfx or wait:500); name a target by kind with sound:NAME, \
+pub const SYNTAX: &str = "Action syntax: TYPE:TARGET[,TARGET...][,active=BOOL][,scope=world|entity]\
+[,position=MS] (e.g. play:step1,crowd or seek:music,position=1500 or mute-bus:sfx or wait:500); name a target by kind with sound:NAME, \
 collection:NAME, switch-container:NAME or bus:NAME";
 
 pub fn field_error(what: impl Into<String>, why: impl Into<String>) -> CliError {
@@ -212,15 +212,20 @@ fn parse_bool(key: &str, value: &str) -> Result<bool> {
     }
 }
 
-/// Resolves the target of a Wait action: a duration in milliseconds.
-fn parse_duration(raw: &str) -> Result<u64> {
-    raw.trim().parse::<u64>().map_err(|_| {
-        field_error(
-            format!("Invalid wait duration: '{raw}'"),
-            "A wait action takes its duration in milliseconds, for example wait:500",
-        )
-        .into()
-    })
+/// Parses the time of a Seek or a Wait action: 0 or more milliseconds.
+pub fn parse_milliseconds(raw: &str) -> Result<f32> {
+    raw.trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|ms| ms.is_finite() && *ms >= 0.0)
+        .ok_or_else(|| {
+            field_error(
+                format!("Invalid time: '{raw}'"),
+                "The position of a seek and the duration of a wait are in milliseconds, 0 or more, \
+                 for example seek:music,position=1500 or wait:500",
+            )
+            .into()
+        })
 }
 
 /// Resolves the targets of an action of `type_` from their raw spellings.
@@ -230,20 +235,19 @@ pub fn resolve_targets(
     raw: &[String],
 ) -> Result<Vec<u64>> {
     raw.iter()
-        .map(|t| match type_ {
-            EventActionType::Wait => parse_duration(t),
-            _ => resolve_target(validator, type_, t),
-        })
+        .map(|t| resolve_target(validator, type_, t))
         .collect()
 }
 
-/// Parses one `--action` value: `TYPE:TARGET[,TARGET...][,active=BOOL][,scope=world|entity]`.
+/// Parses one `--action` value:
+/// `TYPE:TARGET[,TARGET...][,active=BOOL][,scope=world|entity][,position=MS]`.
 pub fn parse_action(raw: &str, validator: &ProjectValidator) -> Result<EventActionDefinition> {
     let (type_name, rest) = raw.split_once(':').unwrap_or((raw, ""));
     let type_ = parse_type(type_name)?;
 
     let mut targets = Vec::new();
     let (mut active, mut scope): (Option<bool>, Option<Scope>) = (None, None);
+    let mut position: Option<f32> = None;
     for token in rest.split(',').map(str::trim).filter(|t| !t.is_empty()) {
         match token.split_once('=') {
             Some((key, value)) => {
@@ -251,6 +255,7 @@ pub fn parse_action(raw: &str, validator: &ProjectValidator) -> Result<EventActi
                 let seen = match key {
                     "active" => active.replace(parse_bool(key, value)?).is_some(),
                     "scope" => scope.replace(parse_scope(value.trim())?).is_some(),
+                    "position" => position.replace(parse_milliseconds(value)?).is_some(),
                     _ => {
                         return Err(field_error(
                             format!("Unknown action setting '{key}' in '{raw}'"),
@@ -274,16 +279,40 @@ pub fn parse_action(raw: &str, validator: &ProjectValidator) -> Result<EventActi
     if targets.is_empty() && type_ != EventActionType::None {
         return Err(field_error(
             format!("Action '{raw}' has no target"),
-            format!("{type_:?} actions need at least one target after the type"),
+            if type_ == EventActionType::Wait {
+                "Wait actions need their duration in milliseconds after the type".to_string()
+            } else {
+                format!("{type_:?} actions need at least one target after the type")
+            },
         )
         .into());
     }
 
-    let mut action = crate::assets::event_actions::new_action(
-        type_,
-        resolve_targets(validator, type_, &targets)?,
-    );
+    if position.is_some() != (type_ == EventActionType::Seek) {
+        return Err(field_error(
+            format!("Action '{raw}' cannot be used"),
+            "Seek actions need a position in milliseconds, for example \
+             seek:music,position=1500, and the other actions have none",
+        )
+        .into());
+    }
+
+    let (targets, milliseconds) = if type_ == EventActionType::Wait {
+        let [duration] = targets.as_slice() else {
+            return Err(field_error(
+                format!("Action '{raw}' has more than one duration"),
+                "Wait actions take a single duration in milliseconds",
+            )
+            .into());
+        };
+        (Vec::new(), Some(parse_milliseconds(duration)?))
+    } else {
+        (resolve_targets(validator, type_, &targets)?, position)
+    };
+
+    let mut action = crate::assets::event_actions::new_action(type_, targets);
     action.active = active.unwrap_or(true);
     action.scope = scope.unwrap_or(Scope::Entity);
+    action.parameters = milliseconds.map(|ms| vec![ms]);
     Ok(action)
 }

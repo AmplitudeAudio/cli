@@ -36,6 +36,14 @@ fn action(kind: EventActionType, targets: &[u64]) -> EventActionDefinition {
         active: true,
         scope: Scope::Entity,
         targets: Some(targets.to_vec()),
+        parameters: None,
+    }
+}
+
+fn wait(milliseconds: f32) -> EventActionDefinition {
+    EventActionDefinition {
+        parameters: Some(vec![milliseconds]),
+        ..action(EventActionType::Wait, &[])
     }
 }
 
@@ -82,7 +90,7 @@ fn test_build_keeps_action_settings() {
     play.scope = Scope::World;
     let patch = EventPatch {
         run_mode: Some(EventActionRunningMode::Sequential),
-        ..patch_with(vec![play.clone(), action(EventActionType::Wait, &[500])])
+        ..patch_with(vec![play.clone(), wait(500.0)])
     };
     let event = build(&fx, &patch).unwrap();
     assert_eq!(event.run_mode, EventActionRunningMode::Sequential);
@@ -97,7 +105,6 @@ fn test_every_action_type_accepts_its_target_kinds() {
         EventActionType::Pause,
         EventActionType::Resume,
         EventActionType::Stop,
-        EventActionType::Seek,
     ] {
         // sound, collection and switch container are all valid
         build(&fx, &patch_with(vec![action(kind, &[101, 201, 301])])).unwrap();
@@ -105,8 +112,30 @@ fn test_every_action_type_accepts_its_target_kinds() {
     for kind in [EventActionType::MuteBus, EventActionType::UnmuteBus] {
         build(&fx, &patch_with(vec![action(kind, &[2])])).unwrap();
     }
-    build(&fx, &patch_with(vec![action(EventActionType::Wait, &[0])])).unwrap();
+    build(&fx, &patch_with(vec![wait(0.0)])).unwrap();
     build(&fx, &patch_with(vec![action(EventActionType::None, &[])])).unwrap();
+}
+
+#[test]
+fn test_seek_needs_a_valid_position() {
+    let fx = fixture("svc_ev_seek");
+    let seek = |parameters: Option<Vec<f32>>| EventActionDefinition {
+        parameters,
+        ..action(EventActionType::Seek, &[101, 201, 301])
+    };
+    build(&fx, &patch_with(vec![seek(Some(vec![1500.0]))])).unwrap();
+
+    for bad in [
+        None,
+        Some(vec![]),
+        Some(vec![-1.0]),
+        Some(vec![f32::NAN]),
+        Some(vec![f32::INFINITY]),
+        Some(vec![1.0, 2.0]),
+    ] {
+        let err = build(&fx, &patch_with(vec![seek(bad)])).unwrap_err();
+        assert_eq!(err.field.as_deref(), Some("actions[0].parameters"));
+    }
 }
 
 #[test]
@@ -170,13 +199,9 @@ fn test_dangling_and_zero_targets_are_rejected() {
 }
 
 #[test]
-fn test_targets_are_required_except_for_none() {
+fn test_targets_are_required_when_the_action_has_some() {
     let fx = fixture("svc_ev_empty_targets");
-    for kind in [
-        EventActionType::Play,
-        EventActionType::MuteBus,
-        EventActionType::Wait,
-    ] {
+    for kind in [EventActionType::Play, EventActionType::MuteBus] {
         let err = build(&fx, &patch_with(vec![action(kind, &[])])).unwrap_err();
         assert_eq!(err.field.as_deref(), Some("actions[0].targets"), "{kind:?}");
         assert!(err.what().contains("no targets"));
@@ -184,14 +209,14 @@ fn test_targets_are_required_except_for_none() {
 }
 
 #[test]
-fn test_wait_targets_are_milliseconds_not_references() {
+fn test_wait_needs_its_duration_as_a_parameter() {
     let fx = fixture("svc_ev_wait");
-    // 987654 is no asset: for Wait it is just a duration.
-    build(
-        &fx,
-        &patch_with(vec![action(EventActionType::Wait, &[987654])]),
-    )
-    .unwrap();
+    build(&fx, &patch_with(vec![wait(987654.0)])).unwrap();
+
+    // The duration was the first target before the actions had parameters.
+    let old = action(EventActionType::Wait, &[500]);
+    let err = build(&fx, &patch_with(vec![old])).unwrap_err();
+    assert_eq!(err.field.as_deref(), Some("actions[0].parameters"));
 }
 
 #[test]
@@ -220,7 +245,7 @@ fn test_apply_patch_replace_remove_add_in_order() {
         &patch_with(vec![
             action(EventActionType::Play, &[101]),
             action(EventActionType::Stop, &[102]),
-            action(EventActionType::Wait, &[5]),
+            wait(5.0),
         ]),
     )
     .unwrap();
