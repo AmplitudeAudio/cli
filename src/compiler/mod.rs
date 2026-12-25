@@ -28,6 +28,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use walkdir::WalkDir;
 
+use crate::common::files::atomic_write;
 use crate::config::sdk::SdkLocation;
 
 /// Maps a source asset type to its schema and output format.
@@ -292,16 +293,9 @@ pub fn compile_project(
 
             match flatc::compile_json_to_binary(&schema_bytes, &json_str, output) {
                 Ok(binary) => {
-                    // Ensure output directory exists.
-                    if let Some(parent) = target.parent() {
-                        fs::create_dir_all(parent).with_context(|| {
-                            format!("failed to create output directory '{}'", parent.display())
-                        })?;
-                    }
-
                     let bytes_written = binary.len() as u64;
-                    fs::write(&target, &binary)
-                        .with_context(|| format!("failed to write '{}'", target.display()))?;
+                    // An interrupted build must not leave half an asset, which would look up to date.
+                    atomic_write(&target, &binary)?;
 
                     summary.compiled += 1;
                     summary.total_bytes += bytes_written;
