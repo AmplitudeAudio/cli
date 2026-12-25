@@ -220,10 +220,16 @@ async fn test_create_with_flags_sets_every_section() {
         "true",
         "--driver",
         "miniaudio",
+        "--streaming-buffer-ms",
+        "750",
     ]);
     let (result, _out) = run(&fx, &args).await;
     result.unwrap();
     let config = read_config(&fx, "pc");
+    assert_eq!(
+        config["streaming"],
+        json!({"buffer_ms": 750, "prefill_ms": 60, "synchronous": false})
+    );
     assert_eq!(config["output"]["frequency"], json!(44100));
     assert_eq!(config["output"]["channels"], json!("Surround_5_1"));
     assert_eq!(config["hrtf"]["amir_file"], json!("sphere.amir"));

@@ -27,7 +27,7 @@ use crate::assets::{
 use crate::common::errors::codes::ERR_VALIDATION_FIELD;
 use crate::forms::references::rule_for;
 use crate::forms::validate_refs::validate_reference;
-use crate::services::sound::{DEFAULT_GAIN, DEFAULT_PRIORITY, require_bus, unique_id};
+use crate::services::sound::{DEFAULT_GAIN, DEFAULT_PRIORITY, non_empty, require_bus, unique_id};
 use crate::services::switch_container_entries::{EntriesPatch, EntrySpec, apply_entries};
 
 /// Every value a new switch container needs. Reference fields use `0` for "unset".
@@ -39,6 +39,7 @@ pub struct SwitchContainerValues {
     pub attenuation: u64,
     pub scope: Scope,
     pub fader: String,
+    pub tags: Vec<String>,
     pub gain: RtpcCompatibleValue,
     pub pitch: Option<RtpcCompatibleValue>,
     pub priority: RtpcCompatibleValue,
@@ -76,6 +77,7 @@ impl SwitchContainerValues {
                 .fader
                 .clone()
                 .unwrap_or_else(|| FaderAlgorithm::Linear.to_string()),
+            tags: patch.tags.clone().unwrap_or_default(),
             gain: patch
                 .gain
                 .clone()
@@ -144,6 +146,7 @@ pub fn build_switch_container(
         .default_state(values.default_switch_state)
         .build();
     container.fader = Some(values.fader);
+    container.tags = non_empty(&values.tags);
     container.gain = Some(values.gain);
     container.priority = Some(values.priority);
     container.pitch = values.pitch;
@@ -161,6 +164,8 @@ pub struct SwitchContainerPatch {
     pub attenuation: Option<u64>,
     pub scope: Option<Scope>,
     pub fader: Option<String>,
+    /// An empty list removes the tags.
+    pub tags: Option<Vec<String>>,
     pub gain: Option<RtpcCompatibleValue>,
     pub pitch: Option<RtpcCompatibleValue>,
     pub priority: Option<RtpcCompatibleValue>,
@@ -192,6 +197,7 @@ impl SwitchContainerPatch {
             ("pitch", self.pitch.is_some()),
             ("scope", self.scope.is_some()),
             ("fader", self.fader.is_some()),
+            ("tags", self.tags.is_some()),
             ("entries", !self.entries.is_empty()),
         ]
         .into_iter()
@@ -223,6 +229,9 @@ pub fn apply_patch(
     }
     if let Some(fader) = &patch.fader {
         container.fader = Some(fader.clone());
+    }
+    if let Some(tags) = &patch.tags {
+        container.tags = non_empty(tags);
     }
     if let Some(gain) = &patch.gain {
         container.gain = Some(gain.clone());

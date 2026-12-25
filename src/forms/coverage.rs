@@ -43,6 +43,7 @@ pub fn supported_fields(asset_type: AssetType) -> &'static [&'static str] {
             "attenuation",
             "scope",
             "fader",
+            "tags",
         ],
         AssetType::Collection => &[
             "id",
@@ -58,6 +59,7 @@ pub fn supported_fields(asset_type: AssetType) -> &'static [&'static str] {
             "scheduler",
             "scope",
             "fader",
+            "tags",
             "sounds",
             "sounds_type",
         ],
@@ -77,6 +79,7 @@ pub fn supported_fields(asset_type: AssetType) -> &'static [&'static str] {
             "attenuation",
             "scope",
             "fader",
+            "tags",
             "update_behavior",
         ],
         AssetType::Soundbank => &[
@@ -210,7 +213,15 @@ pub const DUCK_BUS_KNOWN_GAPS: &[&str] = &[];
 pub const ENGINE_CONFIG_TABLES: &[(&str, &[&str], &[&str])] = &[
     (
         "EngineConfigDefinition",
-        &["output", "mixer", "hrtf", "game", "buses_file", "driver"],
+        &[
+            "output",
+            "mixer",
+            "hrtf",
+            "game",
+            "buses_file",
+            "driver",
+            "streaming",
+        ],
         &[],
     ),
     (
@@ -253,6 +264,11 @@ pub const ENGINE_CONFIG_TABLES: &[(&str, &[&str], &[&str])] = &[
         &[],
     ),
     ("HRTFConfig", &["amir_file", "hrir_sampling"], &[]),
+    (
+        "StreamingConfig",
+        &["buffer_ms", "prefill_ms", "synchronous"],
+        &[],
+    ),
 ];
 
 /// Returns every schema field name of `asset_type`, covered or not.

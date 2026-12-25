@@ -37,7 +37,8 @@ use super::collection_entry_prompts::{prompt_entry_edits, prompt_new_entries};
 use super::sound_prompts::{
     ACCEPT_DEFAULTS_PROMPT, DEFAULT_FADER, DEFAULT_PITCH, SCOPE_LABELS, SCOPES,
     SPATIALIZATION_LABELS, SPATIALIZATIONS, ask_bool, ask_choice, ask_choice_or_unset,
-    ask_reference, ask_rtpc, pick_optional, prompt_checked_rtpc, prompt_optional_rtpc, to_labels,
+    ask_reference, ask_rtpc, ask_tags, pick_optional, prompt_checked_rtpc, prompt_optional_rtpc,
+    to_labels,
 };
 
 const PLAY_MODES: [CollectionPlayMode; 2] =
@@ -210,6 +211,10 @@ pub fn complete_create_patch(
         Some(entries) => entries,
         None => prompt_new_entries(input, validator, mode)?,
     };
+    let tags = match patch.tags {
+        Some(tags) => Some(tags),
+        None => ask_tags(input, &[])?,
+    };
 
     Ok(CollectionPatch {
         effect: Some(effect),
@@ -229,6 +234,7 @@ pub fn complete_create_patch(
             replace: Some(entries),
             ..patch.entries
         },
+        tags,
         ..patch
     })
 }
@@ -410,5 +416,6 @@ pub fn prompt_update_patch(
 
     let entries = collection.sounds.as_deref().unwrap_or(&[]);
     patch.entries = prompt_entry_edits(input, validator, entries, mode)?;
+    patch.tags = ask_tags(input, collection.tags.as_deref().unwrap_or(&[]))?;
     Ok(patch)
 }

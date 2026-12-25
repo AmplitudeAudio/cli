@@ -31,7 +31,7 @@ use crate::services::switch_container::SwitchContainerPatch;
 use super::sound_prompts::{
     ACCEPT_DEFAULTS_PROMPT, DEFAULT_FADER, DEFAULT_PITCH, SCOPE_LABELS, SCOPES,
     SPATIALIZATION_LABELS, SPATIALIZATIONS, ask_choice, ask_choice_or_unset, ask_reference,
-    ask_rtpc, pick_optional, prompt_checked_rtpc, prompt_optional_rtpc, to_labels,
+    ask_rtpc, ask_tags, pick_optional, prompt_checked_rtpc, prompt_optional_rtpc, to_labels,
 };
 use super::switch_container_args::UPDATE_BEHAVIOR_NAMES;
 use super::switch_container_entry_prompts::{pick_state, prompt_entry_edits, prompt_new_entries};
@@ -153,6 +153,10 @@ pub fn complete_create_patch(
         Some(entries) => entries,
         None => prompt_new_entries(input, validator, group)?,
     };
+    let tags = match patch.tags {
+        Some(tags) => Some(tags),
+        None => ask_tags(input, &[])?,
+    };
 
     Ok(SwitchContainerPatch {
         effect: Some(effect),
@@ -169,6 +173,7 @@ pub fn complete_create_patch(
             replace: Some(entries),
             ..patch.entries
         },
+        tags,
         ..patch
     })
 }
@@ -289,5 +294,6 @@ pub fn prompt_update_patch(
         let entries = container.entries.as_deref().unwrap_or(&[]);
         patch.entries = prompt_entry_edits(input, validator, group, entries)?;
     }
+    patch.tags = ask_tags(input, container.tags.as_deref().unwrap_or(&[]))?;
     Ok(patch)
 }
