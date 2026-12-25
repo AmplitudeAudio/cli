@@ -25,6 +25,8 @@ use flatbuffers::{FlatBufferBuilder, PushAlignment, UOffsetT, VOffsetT, WIPOffse
 use flatbuffers_reflection::reflection::{BaseType, Enum, Field, Object, Schema, root_as_schema};
 use serde_json::Value;
 
+use crate::schema::header;
+
 // Thread-local storage for passing dynamic struct size/alignment to the Push impl.
 // This is needed because Push::size() and Push::alignment() are static methods
 // that cannot access instance data, but we need runtime-determined values for
@@ -35,6 +37,8 @@ thread_local! {
 }
 
 /// Compile a JSON string into FlatBuffers binary format using the given schema.
+///
+/// The asset gets the version of the format of the schema, whatever the JSON says.
 ///
 /// # Arguments
 ///
@@ -55,9 +59,12 @@ pub fn compile_json_to_binary(
         .root_table()
         .context("schema has no root table defined")?;
 
-    let json: Value = serde_json::from_str(json_str).context("failed to parse JSON input")?;
+    let mut json: Value = serde_json::from_str(json_str).context("failed to parse JSON input")?;
 
-    let json_obj = json.as_object().context("JSON root must be an object")?;
+    let json_obj = json
+        .as_object_mut()
+        .context("JSON root must be an object")?;
+    header::stamp(&schema, json_obj)?;
 
     let mut builder = FlatBufferBuilder::with_capacity(1024);
 
