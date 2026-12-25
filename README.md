@@ -1,135 +1,164 @@
 # Amplitude Audio CLI
 
-The official CLI tool to manage your Amplitude projects, local resources, and licenses.
+`am` is the command-line tool for projects built with the [Amplitude Audio SDK](https://github.com/AmplitudeAudio/sdk).
+It creates projects, manages their assets, checks them, and compiles them to the files the engine loads.
 
-## Prerequisites
+- [Install](#install)
+- [Get started](#get-started)
+- [Commands](#commands)
+- [Work with assets](#work-with-assets)
+- [Use it in scripts and CI](#use-it-in-scripts-and-ci)
+- [Build from source](#build-from-source)
+- [Changelog](CHANGELOG.md)
 
-- **Rust** (Edition 2024, requires Rust 1.85+) - [Install via rustup](https://rustup.rs/)
-- **Amplitude Audio SDK** - Required at build time for FlatBuffer schema code generation
-  - Clone from: https://github.com/AmplitudeAudio/sdk
-  - Set the `AM_SDK_PATH` environment variable to point to the SDK root directory
+## Install
 
-## Quick Start
+Download the archive of your platform from the [releases page](https://github.com/AmplitudeAudio/cli/releases):
 
-### Linux / macOS
+| Platform | Archive |
+|----------|---------|
+| Windows x86_64 | `x86_64-pc-windows-msvc` |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` |
+| Linux aarch64 | `aarch64-unknown-linux-gnu` |
+| macOS Intel | `x86_64-apple-darwin` |
+| macOS Apple Silicon | `aarch64-apple-darwin` |
+
+Extract it, then add the folder with `am` (`am.exe` on Windows) to your `PATH`. The `completions/` folder has the
+completion scripts for bash, zsh, fish and PowerShell; `am completions <shell>` prints them too.
+
+Each archive has a `.sha256` file next to it, and a build provenance attestation that you can check with
+`gh attestation verify <archive> --repo AmplitudeAudio/cli`.
+
+### The SDK
+
+`am` reads the asset schemas of the Amplitude Audio SDK, so the SDK must be installed. Set `AM_SDK_PATH` to its folder,
+the one with `schemas/` in it, and check the result:
 
 ```bash
-# Clone the repository and the Amplitude SDK
-git clone https://github.com/AmplitudeAudio/cli.git
-git clone https://github.com/AmplitudeAudio/sdk.git
-
-# Set AM_SDK_PATH to the absolute path of the cloned SDK
-export AM_SDK_PATH="$(pwd)/sdk"
-
-# Build and test
-cd cli
-cargo build
-cargo test
+am sdk check
 ```
 
-### Windows
+If you cloned the SDK from GitHub, compile its schemas first, as in [Build from source](#build-from-source).
+
+Compile your assets with the SDK version your game uses: the engine refuses the ones of a format it does not support.
+
+## Get started
+
+```bash
+am project init my_game --template default
+cd my_game
+
+# Put explosion.wav in data/audio/, then:
+am asset bus list
+am asset sound create explosion --file audio/explosion.wav --bus master
+am asset soundbank create main --sound explosion
+
+am project validate
+am project build
+```
+
+A project has these folders:
+
+| Folder | Content |
+|--------|---------|
+| `sources/` | The assets, in JSON: sounds, buses, engine configs... |
+| `data/` | The audio files |
+| `plugins/` | The plugins of the engine |
+| `build/` | The compiled assets, ready for the game |
+
+## Commands
+
+| Command | What it does |
+|---------|--------------|
+| `am project` | Creates, registers, lists, validates and builds projects |
+| `am asset` | Creates, lists, updates and deletes assets |
+| `am template` | Manages the project templates |
+| `am sdk check` | Checks that the SDK is found |
+| `am completions` | Prints the completion script of a shell |
+| `am sudo database reset` | Resets the database of registered projects and templates |
+
+Every command has a `--help` with its options and examples.
+
+## Work with assets
+
+`am asset <type>` has `create`, `list`, `update` and `delete` for every type of asset, except `bus-file`, which has no
+`update`:
+
+| Type | Asset |
+|------|-------|
+| `sound`, `collection`, `switch`, `switch-container` | What the game plays |
+| `event` | Actions to run together or in sequence |
+| `effect`, `attenuation`, `rtpc` | How sounds are shaped |
+| `soundbank` | The assets to load together |
+| `pipeline` | The nodes that process the audio |
+| `bus`, `bus-file` | The buses, and the `<name>.buses.json` files that hold them |
+| `engine-config` | The `<name>.config.json` files that start the engine |
+
+```bash
+am asset sound update explosion --gain 0.5 --tags weapon,loud
+am asset rtpc create wind --min-value 0 --max-value 10
+am asset attenuation create room --max-distance 50 --shape sphere \
+  --inner-radius 5 --outer-radius 10 --curve-part 0,1,1,0,Linear
+am asset attenuation delete room
+```
+
+- In a terminal, `am` asks for what you leave out.
+- Assets refer to each other by name or by ID. The asset must exist, and `delete` refuses one that is still used.
+- `update` changes only what you ask for. It keeps the keys it does not know, so you can edit the files by hand.
+- `am project validate` checks all the assets, the bus files and the engine configs. Options such as `--sounds-only`
+  narrow the check.
+- `am project build` compiles what changed. `--clean` starts from an empty `build/` folder.
+
+## Use it in scripts and CI
+
+| Option | Effect |
+|--------|--------|
+| `--non-interactive` | Never asks: a missing value is an error that names its option |
+| `--json` | Prints the result, or the error with its code, in JSON |
+| `--quiet` | Prints the errors only |
+| `--verbose` | Prints debug messages |
+
+```bash
+am project validate --json
+am project build --clean --fail-fast --non-interactive
+```
+
+## Build from source
+
+You need [Rust](https://rustup.rs/) 1.88 or newer, the SDK, [flatc](https://github.com/google/flatbuffers/releases) and
+Python 3. The build generates code from the compiled schemas of the SDK (`.bfbs`), so compile them first:
+
+```bash
+git clone https://github.com/AmplitudeAudio/cli.git
+git clone https://github.com/AmplitudeAudio/sdk.git
+cd sdk
+python3 scripts/build_schemas.py -p . -b schemas
+cd ..
+```
+
+Then set `AM_SDK_PATH`, on Linux and macOS:
+
+```bash
+export AM_SDK_PATH="$(pwd)/sdk"
+```
+
+Or on Windows, in PowerShell:
 
 ```powershell
-# Clone the repository and the Amplitude SDK
-git clone https://github.com/AmplitudeAudio/cli.git
-git clone https://github.com/AmplitudeAudio/sdk.git
+$env:AM_SDK_PATH = "$PWD/sdk"
+```
 
-# Set AM_SDK_PATH to the absolute path of the cloned SDK
-$env:AM_SDK_PATH = (Resolve-Path sdk).Path
+And build:
 
-# Build and test
+```bash
 cd cli
 cargo build
-cargo test
+cargo test --no-fail-fast -- --test-threads=1
 ```
 
-## Development
+The tests change the working directory, so they must run on a single thread. Before you open a pull request, also run
+`cargo fmt` and `cargo clippy`.
 
-```bash
-cargo fmt              # Format code
-cargo clippy           # Run linter
-cargo test             # Run all tests
-cargo run -- --verbose # Run with debug logging
-cargo run -- --help    # Show available commands
-```
+## License
 
-Tests use priority tags (P0 = critical, P1 = high, P2 = medium, P3 = low) for selective execution during local development:
-
-```bash
-cargo test p0          # Critical tests only (fastest)
-cargo test p1          # High priority tests
-```
-
-## Asset commands
-
-Every SDK asset type can be created, listed, updated and deleted through `am asset`:
-
-| Command | Manages |
-|---------|---------|
-| `am asset sound`, `collection`, `effect`, `switch`, `switch-container`, `event`, `soundbank` | assets under `sources/` |
-| `am asset attenuation`, `rtpc`, `pipeline` | attenuators, RTPCs and processing pipelines under `sources/` |
-| `am asset bus` | buses inside a `*.buses.json` file |
-| `am asset bus-file` | `<name>.buses.json` files in the sources dir (project root accepted; the last one cannot be deleted) |
-| `am asset engine-config` | `<name>.config.json` files in the sources dir (project root accepted; the last one cannot be deleted) |
-
-Each type has `create`, `list`, `update` and `delete` (`bus-file` has no `update`); run `am asset <type> --help` for the flags. Examples:
-
-```bash
-am asset sound create explosion --file audio/explosion.wav --bus sfx
-am asset sound update explosion --gain 0.5
-am asset sound delete explosion --force   # --yes is an alias
-am asset rtpc create wind --min-value 0 --max-value 10
-am asset attenuation create room --max-distance 50 --shape sphere --inner-radius 5 --outer-radius 10 --curve-part 0,1,1,0,Linear
-am project validate --rtpc-only
-```
-
-Every `update` keeps the keys it does not know about, so hand-edited files are safe. References between assets (buses, attenuations, effects, switch groups, event targets, soundbank entries) are strict: they must exist, and `delete` refuses to remove an asset that is still referenced. Soundbank entries use runtime extensions; effects are compiled to `.amfx`.
-
-`am project validate` checks every asset type plus the bus and engine config files. `--sounds-only`, `--collections-only`, `--effects-only`, `--switches-only`, `--switch-containers-only`, `--events-only`, `--soundbanks-only`, `--attenuations-only`, `--rtpc-only`, `--pipelines-only`, `--buses-only` and `--engine-configs-only` narrow the check. The RTPC rules (`min_value < max_value`, `default_value` inside the range) are stricter than the SDK, which clamps or yields NaN; they are reported as errors.
-
-Tests change the working directory, so run them single-threaded and point `AM_SDK_PATH` at the SDK:
-
-```bash
-AM_SDK_PATH=../sdk cargo test --no-fail-fast -- --test-threads=1
-```
-
-## Breaking changes
-
-Release notes are generated from commit messages, so the behavioural changes that affect scripts, agents and CI are listed here.
-
-- An asset reference of ID `0` and a reference to an asset that does not exist are now validation errors (`ERR_VALIDATION_REFERENCE`, `ERR_VALIDATION_EMPTY_REFERENCE`) in `create`, `update` and `project validate`. Reference flags accept names or numeric IDs.
-- `--bus` is required when creating a sound, a collection or a switch container (no prompt in `--json` or non-interactive runs; the error names the flag).
-- `am asset switch-container create` requires `--switch-group`.
-- `am asset effect create` requires `--effect-type`.
-- A hand-written collection with a non-empty `sounds` list and no `sounds_type` no longer parses.
-- `update` commands preserve unknown top-level keys of the file instead of dropping them.
-- `delete` refuses an asset that is still referenced (`ERR_ASSET_IN_USE`, naming the assets, soundbanks or engine configs that use it). `--force` / `--yes` do not override it.
-- `am build` writes effects as `.amfx` (previously `.amenv`); soundbank effect entries use `.amfx`.
-- Switch state IDs are preserved across edits instead of being renumbered.
-- Soundbanks always carry all eight asset lists, and an empty soundbank is valid.
-- Files written by the previous CLI that the SDK could never load (bus ID `0`, a bus without `fader`, `null` fade blocks) now fail `update` until they are repaired; the error names the fix.
-- `am project validate` now also checks attenuations, RTPCs, pipelines, `*.buses.json` and `*.config.json` files, so projects that passed before can report new errors. `am asset sound delete` is new.
-
-## Install from release
-
-Pre-built binaries are published on every release at
-<https://github.com/AmplitudeAudio/cli/releases>.
-
-Each release archive contains:
-
-- `am` (or `am.exe` on Windows)
-- Shell completion scripts under `completions/`
-- `README.md` and `LICENSE`
-
-### Supported targets
-
-- Linux x86_64 (`x86_64-unknown-linux-gnu`)
-- Linux aarch64 (`aarch64-unknown-linux-gnu`)
-- macOS Intel (`x86_64-apple-darwin`)
-- macOS Apple Silicon (`aarch64-apple-darwin`)
-- Windows x86_64 (`x86_64-pc-windows-msvc`)
-
-### Verification
-
-Each archive ships with a sibling `.sha256` file. SLSA build provenance
-attestations are attached to every release; verify with `gh attestation verify`.
+Apache License 2.0. See [LICENSE](LICENSE).
