@@ -27,14 +27,17 @@ version that ships it. Each version uses the sections it needs among `Added`, `C
 - The weights of the sounds of a random collection were lost when compiling, so all its sounds had the same chance to
   play. Compile your collections again with `am project build --clean`.
 - An interrupted `am project build` could leave an incomplete asset, which the next build took for an up-to-date one.
+- `am project init` failed with the templates you registered.
+- `am project init` deleted the existing project before creating the new one. It now replaces it only once the new one is
+  complete, so a failure or a "no" to a question changes nothing.
+- `am project build` ignored the bus and engine config files at the root of a project, where templates can have them. It
+  now compiles every `*.buses.json` and `*.config.json` file it finds there, as `am project validate` already checked.
+- `am template register` refused templates with these files in their sources directory, and accepted templates whose
+  `.amproject` file is incomplete or has directories outside the template.
 
 ### Requirements
 
 - Building `am` from source needs an SDK whose sounds have tags and whose engine config has a `streaming` section.
-
-### Known issues
-
-- `am project init` fails with a template that you registered: only the `default` template works.
 
 ## 0.1.0 - 2026-10-19
 

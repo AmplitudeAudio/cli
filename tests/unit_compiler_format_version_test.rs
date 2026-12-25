@@ -78,7 +78,7 @@ fn install_schema(root: &Path, schema: &[u8]) {
 fn build(root: &Path) -> BuildSummary {
     let sdk = SdkLocation::new_for_test(root.to_path_buf());
     let (sources, output) = (root.join("sources"), root.join("build"));
-    compile_project(&sources, &output, &sdk, true, &JsonOutput::new()).unwrap()
+    compile_project(root, &sources, &output, &sdk, true, &JsonOutput::new()).unwrap()
 }
 
 #[test]
