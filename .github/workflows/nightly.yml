@@ -142,7 +142,7 @@ jobs:
           stage="am-nightly-${target}"
           mkdir -p "dist/${stage}/completions"
           cp "target/${target}/release/${{ matrix.bin }}" "dist/${stage}/"
-          cp README.md LICENSE "dist/${stage}/"
+          cp README.md CHANGELOG.md LICENSE "dist/${stage}/"
           chmod +x "dist/${stage}/${{ matrix.bin }}"
           bin_for_completions="dist/${stage}/${{ matrix.bin }}"
           # The host cannot run cross-compiled binaries, so build a native one for completions.
@@ -169,6 +169,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist/$stage/completions" | Out-Null
           Copy-Item "target/$target/release/${{ matrix.bin }}" "dist/$stage/"
           Copy-Item README.md "dist/$stage/"
+          Copy-Item CHANGELOG.md "dist/$stage/"
           Copy-Item LICENSE   "dist/$stage/"
           $bin = "dist/$stage/${{ matrix.bin }}"
           & $bin completions bash       | Out-File -Encoding utf8NoBOM "dist/$stage/completions/am.bash"
