@@ -98,6 +98,7 @@ impl EventBuilder {
             } else {
                 Some(targets)
             },
+            parameters: None,
         };
         if let Some(ref mut actions) = self.event.actions {
             actions.push(action);
@@ -171,8 +172,8 @@ impl Asset for Event {
             .with_field("actions"));
         }
 
-        // Validate each action: the SDK reads Wait's duration unchecked and resolves
-        // the other targets by kind (see `event_actions`).
+        // Validate each action: the SDK refuses a Seek or a Wait without its time and
+        // resolves the targets by kind (see `event_actions`).
         for (idx, action) in actions.iter().enumerate() {
             validate_action_shape(action, idx)?;
             validate_action_targets(action, idx, context.validator.as_ref())?;
@@ -248,6 +249,7 @@ mod tests {
             active: false,
             scope: Scope::World,
             targets: Some(vec![200, 201]),
+            parameters: Some(vec![1500.0]),
         };
 
         let event = Event::builder(1, "custom_event")
@@ -372,6 +374,7 @@ mod tests {
                 active: true,
                 scope: Scope::Entity,
                 targets: Some(vec![100]),
+                parameters: None,
             }]),
         };
 
@@ -413,6 +416,7 @@ mod tests {
                 active: true,
                 scope: Scope::Entity,
                 targets: None,
+                parameters: None,
             }]),
         };
 
@@ -436,6 +440,7 @@ mod tests {
                 active: true,
                 scope: Scope::Entity,
                 targets: Some(vec![]),
+                parameters: None,
             }]),
         };
 

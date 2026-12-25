@@ -20,8 +20,9 @@
 //!   collection or a switch container; Pause/Resume/Stop compare the id with
 //!   the id of the playing object (the same three kinds).
 //! - MuteBus/UnmuteBus: `Engine::FindBus(id)`.
-//! - Wait: `_targets[0]` is the duration in milliseconds (an empty list reads
-//!   past the vector); it is not a reference.
+//! - Seek: `_parameters[0]` is the position in milliseconds.
+//! - Wait: `_parameters[0]` is the duration in milliseconds. It has no targets.
+//!   The engine refuses an event with a Seek or a Wait without its parameter.
 //! - None: does nothing.
 
 use super::generated::{EventActionDefinition, EventActionRunningMode, EventActionType, Scope};
@@ -117,42 +118,76 @@ pub fn new_action(type_: EventActionType, targets: Vec<u64>) -> EventActionDefin
         active: true,
         scope: Scope::Entity,
         targets: Some(targets),
+        parameters: None,
     }
+}
+
+/// The time parameter of an action, in milliseconds: the position of a Seek or the
+/// duration of a Wait.
+pub fn milliseconds(action: &EventActionDefinition) -> Option<f32> {
+    let value = action.parameters.as_deref()?.first().copied();
+    value.filter(|_| takes_milliseconds(action.type_))
+}
+
+/// Whether actions of `type_` have one parameter, a time in milliseconds. The other
+/// types have none.
+pub fn takes_milliseconds(type_: EventActionType) -> bool {
+    matches!(type_, EventActionType::Seek | EventActionType::Wait)
 }
 
 fn targets_of(action: &EventActionDefinition) -> &[u64] {
     action.targets.as_deref().unwrap_or(&[])
 }
 
-/// Checks the shape of an action: types that act on something need targets
-/// (Wait needs its duration; the SDK reads `targets[0]` unchecked).
+/// Checks the shape of an action: types that act on something need targets, and Seek
+/// and Wait need their time.
 pub fn validate_action_shape(
     action: &EventActionDefinition,
     index: usize,
 ) -> Result<(), ValidationError> {
-    if action.type_ == EventActionType::None || !targets_of(action).is_empty() {
-        return Ok(());
-    }
-    let (why, suggestion) = if action.type_ == EventActionType::Wait {
-        (
-            "Wait actions need their duration in milliseconds as the single target".to_string(),
-            "Write the duration as the target, for example 'wait:500'".to_string(),
-        )
-    } else {
-        (
+    if let Some(kinds) = action.type_.target_kinds()
+        && targets_of(action).is_empty()
+    {
+        return Err(ValidationError::type_rule_violation(
+            format!("Action {} has no targets", index + 1),
             format!(
                 "{:?} actions must have at least one target ({})",
                 action.type_,
-                target_label(action.type_.target_kinds().unwrap_or(PLAYBACK_TARGETS))
+                target_label(kinds)
             ),
-            "Add target names or IDs to the action".to_string(),
         )
+        .with_suggestion("Add target names or IDs to the action")
+        .with_field(format!("actions[{index}].targets")));
+    }
+    validate_parameters(action, index)
+}
+
+fn validate_parameters(
+    action: &EventActionDefinition,
+    index: usize,
+) -> Result<(), ValidationError> {
+    let (what, example) = match action.type_ {
+        EventActionType::Seek => ("position", 1500),
+        EventActionType::Wait => ("duration", 500),
+        _ => return Ok(()),
     };
-    Err(
-        ValidationError::type_rule_violation(format!("Action {} has no targets", index + 1), why)
-            .with_suggestion(suggestion)
-            .with_field(format!("actions[{index}].targets")),
+    if let Some([ms]) = action.parameters.as_deref()
+        && ms.is_finite()
+        && *ms >= 0.0
+    {
+        return Ok(());
+    }
+    Err(ValidationError::type_rule_violation(
+        format!("Action {} has no valid {what}", index + 1),
+        format!(
+            "{:?} actions need one parameter: their {what} in milliseconds, 0 or more",
+            action.type_
+        ),
     )
+    .with_suggestion(format!(
+        "Write it in the action, for example \"parameters\": [{example}]"
+    ))
+    .with_field(format!("actions[{index}].parameters")))
 }
 
 fn wrong_kind_error(

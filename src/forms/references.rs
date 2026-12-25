@@ -100,8 +100,7 @@ pub const PLAYBACK_TARGETS: RefTarget = RefTarget::AnyOf(&[SOUND, COLLECTION, SW
 const EVENT_TARGETS: RefTarget = RefTarget::AnyOf(&[SOUND, COLLECTION, SWITCH_CONTAINER, BUS]);
 
 const EVENT_RULES: &[RefRule] = &[
-    // MuteBus/UnmuteBus target buses, the other non-Wait actions the playback kinds.
-    // Wait targets are durations, not references.
+    // MuteBus/UnmuteBus target buses, the other actions the playback kinds. Wait has no targets.
     rule(AssetType::Event, "actions.targets", EVENT_TARGETS, true),
 ];
 
@@ -282,8 +281,8 @@ pub fn ids_at_path(value: &serde_json::Value, path: &str) -> Vec<u64> {
 
 /// The ids the reference field `field` of an `asset_type` file holds for `target`.
 ///
-/// Event action targets need care: a Wait action's targets are durations and a
-/// bus action's targets are buses, so only actions whose type targets `target` count.
+/// Event action targets need care: a bus action's targets are buses, and a Wait has
+/// none, so only actions whose type targets `target` count.
 fn rule_ids(
     asset_type: AssetType,
     value: &serde_json::Value,

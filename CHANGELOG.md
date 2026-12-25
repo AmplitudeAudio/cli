@@ -16,10 +16,15 @@ version that ships it. Each version uses the sections it needs among `Added`, `C
   In a terminal, `am` also asks for them.
 - `--streaming-buffer-ms`, `--streaming-prefill-ms` and `--streaming-synchronous` configure the streaming of sounds in
   the engine configs.
+- `position=MS` sets the position of the `seek` actions of events, for example `--action seek:music,position=1500`.
+  In a terminal, `am` also asks for it. The SDK refuses a seek without a position.
 
 ### Changed
 
 - `am project build` compiles again the assets of another version of the format, even when their sources did not change.
+- The duration of the `wait` actions of events is in their `parameters`, not in their `targets`, as the SDK expects since
+  1.0.0. `--action wait:500` still works. In the JSON sources, replace `"targets": [500]` with `"parameters": [500]`:
+  `am` refuses the events which still have the old form.
 - `am project build` refuses a collection when `sounds_type` does not have one valid type for each entry of `sounds`.
 
 ### Fixed
@@ -37,7 +42,8 @@ version that ships it. Each version uses the sections it needs among `Added`, `C
 
 ### Requirements
 
-- Building `am` from source needs an SDK whose sounds have tags and whose engine config has a `streaming` section.
+- Building `am` from source needs an SDK whose sounds have tags, whose engine config has a `streaming` section, and
+  whose event actions have `parameters`.
 
 ## 0.1.0 - 2026-10-19
 

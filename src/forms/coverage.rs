@@ -174,11 +174,11 @@ pub const COLLECTION_TABLES: &[(&str, &[&str], &[&str])] = &[
 /// `(table, supported fields, known gaps)`.
 ///
 /// `--action TYPE:TARGET[,KEY=VALUE]` (and `--actions-from-json`) covers the
-/// action type, its targets, `active` and `scope`.
+/// action type, its targets, `active`, `scope`, and `parameters` (`position=MS`).
 /// `unit_schema_coverage_test` checks every list against the schema.
 pub const EVENT_TABLES: &[(&str, &[&str], &[&str])] = &[(
     "EventActionDefinition",
-    &["type", "active", "targets", "scope"],
+    &["type", "active", "targets", "scope", "parameters"],
     &[],
 )];
 
