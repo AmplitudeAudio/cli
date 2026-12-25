@@ -30,6 +30,8 @@ use crate::forms::rtpc_value::prompt_rtpc_value;
 use crate::input::{Input, select_index};
 use crate::services::sound::{DEFAULT_GAIN, DEFAULT_PRIORITY, SoundPatch};
 
+use super::sound_args::{NONE_KEYWORD, parse_tags};
+
 pub(super) const ACCEPT_DEFAULTS_PROMPT: &str = "Accept defaults for remaining optional fields?";
 const KEEP_LABEL: &str = "(keep current)";
 
@@ -278,6 +280,10 @@ pub fn complete_create_patch(
             )?]
         }
     };
+    let tags = match patch.tags {
+        Some(tags) => Some(tags),
+        None => ask_tags(input, &[])?,
+    };
 
     Ok(SoundPatch {
         attenuation: Some(attenuation),
@@ -293,6 +299,7 @@ pub fn complete_create_patch(
         loop_enabled: Some(loop_enabled),
         loop_count,
         spatialization: Some(spatialization),
+        tags,
         ..patch
     })
 }
@@ -416,6 +423,37 @@ pub(super) fn ask_rtpc(
     prompt_checked_rtpc(input, validator, label, start, range).map(Some)
 }
 
+fn parse_tag_list(text: &str) -> Result<Vec<String>> {
+    parse_tags(&text.split(',').map(str::to_string).collect::<Vec<_>>())
+}
+
+/// Asks for new tags; `None` when the answer is to keep the current ones.
+pub(super) fn ask_tags(input: &dyn Input, current: &[String]) -> Result<Option<Vec<String>>> {
+    let shown = if current.is_empty() {
+        NONE_KEYWORD.to_string()
+    } else {
+        current.join(",")
+    };
+    if !input.confirm(&format!("Change tags? (current: {shown})"), Some(false))? {
+        return Ok(None);
+    }
+    let text = input.prompt_text_with_default(
+        &format!("Tags, comma-separated ('{NONE_KEYWORD}' for no tags)"),
+        &shown,
+        Some(&|text: &str| {
+            Ok(match parse_tag_list(text) {
+                Err(e) => Validation::Invalid(e.to_string().into()),
+                Ok(tags) if tags.iter().any(String::is_empty) => {
+                    Validation::Invalid("A tag cannot be empty".into())
+                }
+                Ok(_) => Validation::Valid,
+            })
+        }),
+    )?;
+    let tags = parse_tag_list(&text)?;
+    Ok((tags != current).then_some(tags))
+}
+
 /// Offers every sound field with the current value; unchanged fields stay out of the patch.
 pub fn prompt_update_patch(
     input: &dyn Input,
@@ -506,6 +544,7 @@ pub fn prompt_update_patch(
         current_spat,
     )?
     .map(|i| SPATIALIZATIONS[i]);
+    let tags = ask_tags(input, sound.tags.as_deref().unwrap_or(&[]))?;
 
     Ok(SoundPatch {
         audio_file,
@@ -523,5 +562,6 @@ pub fn prompt_update_patch(
         loop_enabled,
         loop_count,
         spatialization,
+        tags,
     })
 }

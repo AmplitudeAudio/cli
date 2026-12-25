@@ -314,6 +314,7 @@ fn test_engine_config_flag_table_matches_the_schema() {
         Some("mixer") => "AudioMixerConfig",
         Some("game") => "GameSyncConfig",
         Some("hrtf") => "HRTFConfig",
+        Some("streaming") => "StreamingConfig",
         Some(other) => panic!("unexpected section {other}"),
     };
     for spec in FIELDS {

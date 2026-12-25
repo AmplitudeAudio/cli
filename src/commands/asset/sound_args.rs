@@ -32,7 +32,7 @@ use crate::services::sound::SoundPatch;
 use super::parse_spatialization;
 
 /// Accepted spellings of "no reference" for optional reference flags.
-const NONE_KEYWORD: &str = "none";
+pub(super) const NONE_KEYWORD: &str = "none";
 
 /// Sound flags shared by `create` and `update` beyond the original set.
 #[derive(Args, Debug, Default, Clone)]
@@ -52,6 +52,10 @@ pub struct SoundExtraArgs {
     /// Fader algorithm: Constant, Ease, EaseIn, EaseInOut, EaseOut, Linear, SCurveSmooth, SCurveSharp
     #[arg(long)]
     pub fader: Option<String>,
+
+    /// Tags of the sound, comma-separated ('none' clears them)
+    #[arg(long, value_name = "TAG", value_delimiter = ',')]
+    pub tags: Option<Vec<String>>,
 
     /// Pitch multiplier (1.0 = unchanged)
     #[arg(long)]
@@ -143,6 +147,32 @@ pub fn parse_fader(value: &str) -> Result<String> {
         })
 }
 
+/// Parses `--tags`: `none` alone means no tags, and repeated tags are kept once.
+pub fn parse_tags(values: &[String]) -> Result<Vec<String>> {
+    let mut tags: Vec<String> = Vec::new();
+    for tag in values.iter().map(|value| value.trim()) {
+        if !tags.iter().any(|known| known == tag) {
+            tags.push(tag.to_string());
+        }
+    }
+    if tags
+        .iter()
+        .any(|tag| tag.eq_ignore_ascii_case(NONE_KEYWORD))
+    {
+        if tags.len() > 1 {
+            return Err(CliError::new(
+                codes::ERR_VALIDATION_FIELD,
+                format!("'{NONE_KEYWORD}' cannot be used with other tags"),
+                format!("'{NONE_KEYWORD}' removes the tags"),
+            )
+            .with_suggestion(format!("Give the tags without '{NONE_KEYWORD}'"))
+            .into());
+        }
+        tags.clear();
+    }
+    Ok(tags)
+}
+
 /// Resolves a reference flag given as a name or a numeric ID.
 ///
 /// Optional references accept `none` (and `0`) to mean "unset". A name that
@@ -231,6 +261,7 @@ pub fn resolve_patch(flags: &SoundFlags, validator: &ProjectValidator) -> Result
         effect: resolve_optional_reference(validator, "effect", extra.effect.as_deref())?,
         scope: extra.scope.as_deref().map(parse_scope).transpose()?,
         fader: extra.fader.as_deref().map(parse_fader).transpose()?,
+        tags: extra.tags.as_deref().map(parse_tags).transpose()?,
         gain: rtpc_value_from_flags(flags.gain, extra.gain_rtpc.as_deref(), validator)?,
         pitch: rtpc_value_from_flags(extra.pitch, extra.pitch_rtpc.as_deref(), validator)?,
         near_field_gain: rtpc_value_from_flags(

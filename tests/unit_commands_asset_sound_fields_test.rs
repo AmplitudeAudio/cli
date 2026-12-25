@@ -845,3 +845,80 @@ async fn test_update_keeps_a_hand_written_rtpc_gain_without_value() {
     assert_eq!(gain.rtpc.unwrap().id, 77);
     assert!(path.exists());
 }
+
+// ---------------------------------------------------------------------------
+// Tags
+// ---------------------------------------------------------------------------
+
+async fn tagged_sound(name: &str) -> AssetTestFixture {
+    let fx = fixture(name);
+    let args = [
+        "create",
+        "boom",
+        "--file",
+        "a.wav",
+        "--bus",
+        "sfx",
+        "--tags",
+        "weapon, loud,weapon",
+    ];
+    run(&fx, &args, &NonInteractiveInput).await.0.unwrap();
+    fx
+}
+
+#[tokio::test]
+async fn test_tags_are_written_once_each_and_kept_by_other_updates() {
+    let fx = tagged_sound("snd_tags").await;
+    let tags = Some(vec!["weapon".to_string(), "loud".to_string()]);
+    assert_eq!(read_sound(&fx, "boom").tags, tags);
+    common::flatc::assert_flatc_accepts_schema("sound_definition.fbs", &sound_path(&fx, "boom"));
+
+    let args = ["update", "boom", "--gain", "0.5"];
+    run(&fx, &args, &NonInteractiveInput).await.0.unwrap();
+    assert_eq!(read_sound(&fx, "boom").tags, tags);
+}
+
+#[tokio::test]
+async fn test_update_replaces_and_clears_the_tags() {
+    let fx = tagged_sound("snd_tags_update").await;
+    let args = ["update", "boom", "--tags", "quiet"];
+    run(&fx, &args, &NonInteractiveInput).await.0.unwrap();
+    assert_eq!(
+        read_sound(&fx, "boom").tags,
+        Some(vec!["quiet".to_string()])
+    );
+
+    let args = ["update", "boom", "--tags", "none"];
+    run(&fx, &args, &NonInteractiveInput).await.0.unwrap();
+    let raw = std::fs::read_to_string(sound_path(&fx, "boom")).unwrap();
+    assert!(!raw.contains("\"tags\""), "{raw}");
+}
+
+#[tokio::test]
+async fn test_empty_tag_is_refused_and_writes_nothing() {
+    let fx = tagged_sound("snd_tags_empty").await;
+    let before = std::fs::read_to_string(sound_path(&fx, "boom")).unwrap();
+    let args = ["update", "boom", "--tags", "a,,b"];
+    let err = run(&fx, &args, &NonInteractiveInput).await.0.unwrap_err();
+    assert_eq!(
+        as_cli_error(&err).unwrap().code,
+        codes::ERR_VALIDATION_FIELD
+    );
+    let after = std::fs::read_to_string(sound_path(&fx, "boom")).unwrap();
+    assert_eq!(after, before);
+}
+
+#[tokio::test]
+async fn test_none_with_other_tags_is_refused() {
+    let fx = tagged_sound("snd_tags_none").await;
+    let args = ["update", "boom", "--tags", "none,weapon"];
+    let err = run(&fx, &args, &NonInteractiveInput).await.0.unwrap_err();
+    assert_eq!(
+        as_cli_error(&err).unwrap().code,
+        codes::ERR_VALIDATION_FIELD
+    );
+
+    let args = ["update", "boom", "--tags", " None "];
+    run(&fx, &args, &NonInteractiveInput).await.0.unwrap();
+    assert_eq!(read_sound(&fx, "boom").tags, None);
+}

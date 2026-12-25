@@ -42,6 +42,7 @@ pub struct SoundValues {
     pub effect: u64,
     pub scope: Scope,
     pub fader: String,
+    pub tags: Vec<String>,
     pub gain: RtpcCompatibleValue,
     pub pitch: Option<RtpcCompatibleValue>,
     pub near_field_gain: Option<RtpcCompatibleValue>,
@@ -86,6 +87,7 @@ impl SoundValues {
                 .fader
                 .clone()
                 .unwrap_or_else(|| FaderAlgorithm::Linear.to_string()),
+            tags: patch.tags.clone().unwrap_or_default(),
             gain: patch
                 .gain
                 .clone()
@@ -146,6 +148,11 @@ pub(crate) fn require_bus(asset_type: AssetType, bus: u64) -> Result<(), Validat
     validate_reference(&rule, 0, &ProjectValidator::empty())
 }
 
+/// The `tags` field of an asset: left out of the file when there are none.
+pub(crate) fn non_empty(tags: &[String]) -> Option<Vec<String>> {
+    (!tags.is_empty()).then(|| tags.to_vec())
+}
+
 /// Builds a validated sound from `values`, generating a unique id.
 pub fn build_sound(values: SoundValues, ctx: &ProjectContext) -> Result<Sound, ValidationError> {
     require_bus(AssetType::Sound, values.bus)?;
@@ -164,6 +171,7 @@ pub fn build_sound(values: SoundValues, ctx: &ProjectContext) -> Result<Sound, V
         .spatialization(values.spatialization)
         .build();
     sound.fader = Some(values.fader);
+    sound.tags = non_empty(&values.tags);
     sound.pitch = values.pitch;
     sound.near_field_gain = values.near_field_gain;
     sound.spread = values.spread;
@@ -181,6 +189,8 @@ pub struct SoundPatch {
     pub effect: Option<u64>,
     pub scope: Option<Scope>,
     pub fader: Option<String>,
+    /// An empty list removes the tags.
+    pub tags: Option<Vec<String>>,
     pub gain: Option<RtpcCompatibleValue>,
     pub pitch: Option<RtpcCompatibleValue>,
     pub near_field_gain: Option<RtpcCompatibleValue>,
@@ -214,6 +224,7 @@ impl SoundPatch {
             ("effect", self.effect.is_some()),
             ("scope", self.scope.is_some()),
             ("fader", self.fader.is_some()),
+            ("tags", self.tags.is_some()),
             ("pitch", self.pitch.is_some()),
             ("near_field_gain", self.near_field_gain.is_some()),
         ]
@@ -244,6 +255,9 @@ pub fn apply_patch(existing: &Sound, patch: &SoundPatch) -> Sound {
     }
     if let Some(fader) = &patch.fader {
         sound.fader = Some(fader.clone());
+    }
+    if let Some(tags) = &patch.tags {
+        sound.tags = non_empty(tags);
     }
     if let Some(gain) = &patch.gain {
         sound.gain = Some(gain.clone());

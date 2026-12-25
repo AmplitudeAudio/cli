@@ -32,7 +32,7 @@ use crate::services::collection::CollectionPatch;
 
 use super::collection_entry_args::{entry_sounds, resolve_entries};
 use super::parse_spatialization;
-use super::sound_args::{parse_fader, parse_scope, resolve_reference, validate_gain};
+use super::sound_args::{parse_fader, parse_scope, parse_tags, resolve_reference, validate_gain};
 
 /// Names of the Sequence end behaviors, as accepted by `--end-behavior`.
 const END_BEHAVIOR_NAMES: &[&str] = &["Restart", "Reverse"];
@@ -55,6 +55,10 @@ pub struct CollectionExtraArgs {
     /// Fader algorithm: Constant, Ease, EaseIn, EaseInOut, EaseOut, Linear, SCurveSmooth, SCurveSharp
     #[arg(long)]
     pub fader: Option<String>,
+
+    /// Tags of the collection, comma-separated ('none' clears them)
+    #[arg(long, value_name = "TAG", value_delimiter = ',')]
+    pub tags: Option<Vec<String>>,
 
     /// Pitch multiplier (1.0 = unchanged)
     #[arg(long)]
@@ -206,6 +210,7 @@ pub fn resolve_patch(
         )?,
         scope: extra.scope.as_deref().map(parse_scope).transpose()?,
         fader: extra.fader.as_deref().map(parse_fader).transpose()?,
+        tags: extra.tags.as_deref().map(parse_tags).transpose()?,
         gain: rtpc_value_from_flags(flags.gain, extra.gain_rtpc.as_deref(), validator)?,
         pitch: rtpc_value_from_flags(extra.pitch, extra.pitch_rtpc.as_deref(), validator)?,
         priority: rtpc_value_from_flags(

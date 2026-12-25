@@ -36,6 +36,7 @@ fn values(bus: u64) -> SoundValues {
         effect: 0,
         scope: Scope::World,
         fader: "Linear".to_string(),
+        tags: Vec::new(),
         gain: RtpcCompatibleValue::static_value(1.0),
         pitch: None,
         near_field_gain: None,

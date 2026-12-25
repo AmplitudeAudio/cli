@@ -89,6 +89,7 @@ impl SoundBuilder {
                 near_field_gain: None,
                 pitch: None,
                 spread: None,
+                tags: None,
             },
         }
     }
@@ -277,6 +278,8 @@ impl Asset for Sound {
             ))
             .with_field("fader"));
         }
+
+        super::validate_tags(self.tags.as_deref())?;
 
         // Cross-asset reference checks (only if validator is available).
         // Required references must be non-zero and every non-zero reference

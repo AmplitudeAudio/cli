@@ -133,6 +133,18 @@ pub struct EngineConfigArgs {
     /// Audio driver name (pass '' to use the engine default)
     #[arg(long, value_name = "NAME")]
     pub driver: Option<String>,
+
+    /// Decoded audio kept ahead of each streamed sound, in milliseconds (default 500)
+    #[arg(long, value_name = "UINT")]
+    pub streaming_buffer_ms: Option<String>,
+
+    /// Decoded audio needed before a streamed sound starts, in milliseconds (default 60)
+    #[arg(long, value_name = "UINT")]
+    pub streaming_prefill_ms: Option<String>,
+
+    /// Decode on the rendering thread, for offline rendering only: true or false (default false)
+    #[arg(long, value_name = "BOOL")]
+    pub streaming_synchronous: Option<String>,
 }
 
 impl EngineConfigArgs {
@@ -171,6 +183,9 @@ impl EngineConfigArgs {
             ("game.track_rooms", o(&self.game_track_rooms)),
             ("buses_file", o(&self.buses_file)),
             ("driver", o(&self.driver)),
+            ("streaming.buffer_ms", o(&self.streaming_buffer_ms)),
+            ("streaming.prefill_ms", o(&self.streaming_prefill_ms)),
+            ("streaming.synchronous", o(&self.streaming_synchronous)),
         ]
     }
 
