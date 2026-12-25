@@ -241,9 +241,13 @@ pub fn discover_files(sources_dir: &Path, entry: &ConversionEntry) -> Vec<PathBu
 /// checks for incremental rebuild, compiles changed files, and writes
 /// the binary output to `build_dir`.
 ///
+/// The bus and engine config files can also be in `project_root`, as in templates. The ones in
+/// `sources_dir` win over those of the same name.
+///
 /// When `fail_fast` is `true`, the first compilation error aborts the
 /// entire build. Otherwise errors are collected in `BuildSummary.errors`.
 pub fn compile_project(
+    project_root: &Path,
     sources_dir: &Path,
     build_dir: &Path,
     sdk: &SdkLocation,
@@ -265,7 +269,14 @@ pub fn compile_project(
             }
         };
 
-        let files = discover_files(sources_dir, entry);
+        let mut files = discover_files(sources_dir, entry);
+        if entry.subdir.is_empty() && project_root != sources_dir {
+            for file in discover_files(project_root, entry) {
+                if !files.iter().any(|f| f.file_name() == file.file_name()) {
+                    files.push(file);
+                }
+            }
+        }
         let type_key = if entry.subdir.is_empty() {
             entry.pattern_suffix.clone()
         } else {

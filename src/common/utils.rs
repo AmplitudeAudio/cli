@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
@@ -341,6 +341,9 @@ pub struct TemplateValidationResult {
     /// Parsed manifest if `template.json` exists
     pub manifest: Option<TemplateManifest>,
 
+    /// The project configuration in its `.amproject`
+    pub config: ProjectConfiguration,
+
     /// List of files found in the template
     pub files: Vec<String>,
 }
@@ -348,9 +351,9 @@ pub struct TemplateValidationResult {
 /// Validate that a directory is a valid template structure.
 ///
 /// A valid template must contain:
-/// - `.amproject` file (project configuration)
-/// - At least one `*.buses.json` file
-/// - At least one `*.config.json` file
+/// - `.amproject` file (project configuration), whose directories are inside the template
+/// - At least one `*.buses.json` file, at its root or in its sources directory
+/// - At least one `*.config.json` file, at its root or in its sources directory
 ///
 /// # Arguments
 /// * `path` - Path to the template directory
@@ -382,7 +385,7 @@ pub fn validate_template_directory(path: &Path) -> anyhow::Result<TemplateValida
 
     // Collect all files in the template (for reporting)
     let mut files = Vec::new();
-    let mut has_amproject = false;
+    let mut config = None;
     let mut has_buses_json = false;
     let mut has_config_json = false;
 
@@ -396,24 +399,7 @@ pub fn validate_template_directory(path: &Path) -> anyhow::Result<TemplateValida
 
             // Check for required files
             if file_name == ".amproject" {
-                has_amproject = true;
-                // Validate that .amproject is valid JSON
-                let amproject_path = path.join(".amproject");
-                let content = fs::read_to_string(&amproject_path).with_context(|| {
-                    format!(
-                        "Failed to read .amproject file at {}",
-                        amproject_path.display()
-                    )
-                })?;
-                // Try to parse as JSON to validate structure
-                let _: serde_json::Value = serde_json::from_str(&content).map_err(|e| {
-                    CliError::new(
-                        codes::ERR_INVALID_TEMPLATE_STRUCTURE,
-                        format!(".amproject file contains invalid JSON: {}", e),
-                        "The .amproject file must be valid JSON",
-                    )
-                    .with_suggestion("Fix the JSON syntax in the .amproject file")
-                })?;
+                config = Some(read_template_config(path)?);
             } else if file_name.ends_with(".buses.json") {
                 has_buses_json = true;
             } else if file_name.ends_with(".config.json") {
@@ -426,9 +412,21 @@ pub fn validate_template_directory(path: &Path) -> anyhow::Result<TemplateValida
 
     files.sort();
 
+    if let Some(config) = &config {
+        for entry in fs::read_dir(path.join(&config.sources_dir))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            has_buses_json |= file_name.ends_with(".buses.json");
+            has_config_json |= file_name.ends_with(".config.json");
+        }
+    }
+
     // Build list of missing requirements
     let mut missing = Vec::new();
-    if !has_amproject {
+    if config.is_none() {
         missing.push(".amproject");
     }
     if !has_buses_json {
@@ -438,7 +436,7 @@ pub fn validate_template_directory(path: &Path) -> anyhow::Result<TemplateValida
         missing.push("*.config.json");
     }
 
-    if !missing.is_empty() {
+    let Some(config) = config.filter(|_| missing.is_empty()) else {
         return Err(CliError::new(
             codes::ERR_INVALID_TEMPLATE_STRUCTURE,
             format!(
@@ -449,12 +447,82 @@ pub fn validate_template_directory(path: &Path) -> anyhow::Result<TemplateValida
         )
         .with_suggestion("Ensure template directory contains all required files")
         .into());
-    }
+    };
 
     // Parse optional manifest
     let manifest = parse_template_manifest(path)?;
 
-    Ok(TemplateValidationResult { manifest, files })
+    Ok(TemplateValidationResult {
+        manifest,
+        config,
+        files,
+    })
+}
+
+/// Reads the `.amproject` of a template, and checks that a project can be created from it.
+fn read_template_config(path: &Path) -> anyhow::Result<ProjectConfiguration> {
+    let amproject_path = path.join(".amproject");
+    let content = fs::read_to_string(&amproject_path).with_context(|| {
+        format!(
+            "Failed to read .amproject file at {}",
+            amproject_path.display()
+        )
+    })?;
+    let config: ProjectConfiguration = serde_json::from_str(&content).map_err(|e| {
+        if e.is_data() {
+            CliError::new(
+                codes::ERR_INVALID_TEMPLATE_STRUCTURE,
+                format!(".amproject file is not a valid project: {}", e),
+                "The .amproject file must have every key of a project",
+            )
+            .with_suggestion("Compare it with the .amproject file of a new project")
+        } else {
+            CliError::new(
+                codes::ERR_INVALID_TEMPLATE_STRUCTURE,
+                format!(".amproject file contains invalid JSON: {}", e),
+                "The .amproject file must be valid JSON",
+            )
+            .with_suggestion("Fix the JSON syntax in the .amproject file")
+        }
+    })?;
+
+    let is_inside = |dir: &str| {
+        Path::new(dir)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    };
+    // A clean build deletes the build directory, which must not be the project itself.
+    let has_build_dir = Path::new(&config.build_dir)
+        .components()
+        .any(|c| matches!(c, Component::Normal(_)));
+    if !has_build_dir
+        || ![&config.sources_dir, &config.data_dir, &config.build_dir]
+            .iter()
+            .all(|dir| is_inside(dir))
+    {
+        return Err(CliError::new(
+            codes::ERR_INVALID_TEMPLATE_STRUCTURE,
+            "The directories of the .amproject file must be inside the project",
+            "sources_dir, data_dir and build_dir are relative paths without '..', and build_dir is required",
+        )
+        .with_suggestion("Fix the directories in the .amproject file")
+        .into());
+    }
+    let normalized = |dir: &str| Path::new(dir).components().collect::<PathBuf>();
+    let build_dir = path.join(normalized(&config.build_dir));
+    if [&config.sources_dir, &config.data_dir]
+        .iter()
+        .any(|dir| path.join(normalized(dir)).starts_with(&build_dir))
+    {
+        return Err(CliError::new(
+            codes::ERR_INVALID_TEMPLATE_STRUCTURE,
+            "The build directory of the .amproject file contains the sources or the data",
+            "A clean build deletes the build directory",
+        )
+        .with_suggestion("Use another build_dir in the .amproject file")
+        .into());
+    }
+    Ok(config)
 }
 
 /// Parse the optional `template.json` manifest from a template directory.
