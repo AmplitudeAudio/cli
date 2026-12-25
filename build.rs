@@ -286,6 +286,13 @@ fn process_schema(
             let ty = f.type_();
             let base = ty.base_type();
 
+            // Skip the header, which the compiler writes: it is not part of the JSON sources.
+            if base == BaseType::Obj
+                && leaf_name(schema_objects.get(ty.index() as usize).name()) == "DataHeader"
+            {
+                continue;
+            }
+
             // Skip union discriminator fields (UType)
             if base == BaseType::UType {
                 continue;

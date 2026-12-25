@@ -30,6 +30,7 @@ use walkdir::WalkDir;
 
 use crate::common::files::atomic_write;
 use crate::config::sdk::SdkLocation;
+use crate::schema::header;
 
 /// Maps a source asset type to its schema and output format.
 #[derive(Debug, Clone)]
@@ -274,7 +275,10 @@ pub fn compile_project(
         for source in &files {
             let target = output_path_for(source, sources_dir, build_dir, &entry.output_extension);
 
-            if !needs_rebuild(source, &schema_path, &target) {
+            // The dates do not tell when the SDK or this tool changed the version of the format.
+            if !needs_rebuild(source, &schema_path, &target)
+                && fs::read(&target).is_ok_and(|binary| header::is_current(&schema_bytes, &binary))
+            {
                 summary.skipped += 1;
                 continue;
             }
