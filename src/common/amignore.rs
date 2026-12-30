@@ -18,10 +18,12 @@
 //! `am project validate` and `am project build` skip them, as Amplitude
 //! Studio does. The `am asset` commands still see them.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+
+use crate::common::paths::without_dots;
 
 /// The name of the file, at the root of the project.
 pub const AMIGNORE_FILE: &str = ".amignore";
@@ -76,21 +78,6 @@ impl AmIgnore {
                     .is_ignore()
             })
     }
-}
-
-/// The path with its `.` and `..` worked out, without looking at the disk.
-fn without_dots(path: &Path) -> PathBuf {
-    let mut result = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir if result.file_name().is_some() => {
-                result.pop();
-            }
-            other => result.push(other),
-        }
-    }
-    result
 }
 
 #[cfg(test)]

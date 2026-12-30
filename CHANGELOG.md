@@ -53,6 +53,11 @@ version that ships it. Each version uses the sections it needs among `Added`, `C
   now compiles every `*.buses.json` and `*.config.json` file it finds there, as `am project validate` already checked.
 - `am template register` refused templates with these files in their sources directory, and accepted templates whose
   `.amproject` file is incomplete or has directories outside the template.
+- `am project register .` stored the path as it was typed, so the project could only be found from the same folder, and
+  not at all by Amplitude Studio. `am` now stores the full path. Run `am project register` again in the folder of a
+  project to correct a path that is already stored.
+- `am project unregister --delete-files` deleted files of the current folder when the project had such a path. It now
+  refuses.
 
 ### Requirements
 

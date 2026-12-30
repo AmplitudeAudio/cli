@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use am::app::{App, Commands};
 use am::common::errors::{as_cli_error, codes};
-use am::database::db_get_project_by_name;
+use am::database::{db_create_project, db_get_project_by_name, db_set_project_favorite};
 use am::input::{Input, NonInteractiveInput};
 use clap::Parser;
 use common::fixtures::{CaptureOutput, MigratedDatabaseFixture};
@@ -76,25 +76,35 @@ impl Flow {
         args: &[&str],
         input: &dyn Input,
     ) -> (anyhow::Result<()>, CaptureOutput) {
+        let output = CaptureOutput::json();
+        let result = self.am_to(dir, args, input, &output).await;
+        (result, output)
+    }
+
+    async fn am_to(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        input: &dyn Input,
+        output: &CaptureOutput,
+    ) -> anyhow::Result<()> {
         let mut argv = vec!["am"];
         argv.extend_from_slice(args);
         let command = App::try_parse_from(argv).expect("should parse").command;
-        let output = CaptureOutput::json();
         let _cwd = CwdGuard::enter(dir);
         let db = Some(self.db.database());
-        let result = match &command {
+        match &command {
             Commands::Asset { command } => {
-                am::commands::asset::handler(command, db, input, &output).await
+                am::commands::asset::handler(command, db, input, output).await
             }
             Commands::Project { command } => {
-                am::commands::project::handler(command, db, input, &output).await
+                am::commands::project::handler(command, db, input, output).await
             }
             Commands::Template { command } => {
-                am::commands::template::handler(command, db, input, &output).await
+                am::commands::template::handler(command, db, input, output).await
             }
             _ => panic!("unexpected command"),
-        };
-        (result, output)
+        }
     }
 
     async fn am(&self, args: &[&str]) -> (anyhow::Result<()>, CaptureOutput) {
@@ -904,4 +914,178 @@ async fn test_init_refuses_a_name_that_is_a_path() {
         assert_eq!(code_of(&result.unwrap_err()), codes::ERR_VALIDATION_FIELD);
     }
     assert!(flow.project().join(".amproject").exists());
+}
+
+impl Flow {
+    /// Registers the project as an older `am` did: with the path as it was typed.
+    fn register_as_typed(&self, path: &str) {
+        let config = am::common::utils::read_amproject_file(&self.project()).unwrap();
+        let db = Some(self.db.database());
+        db_create_project(&config.to_project(path), db.clone()).unwrap();
+        let project = db_get_project_by_name("game", db.clone()).unwrap().unwrap();
+        db_set_project_favorite(project.id.unwrap(), true, db).unwrap();
+    }
+
+    fn registered_path(&self) -> String {
+        let project = db_get_project_by_name("game", Some(self.db.database())).unwrap();
+        project.expect("a registered project").path
+    }
+
+    /// Checks that `folder` is registered with its full path, without `.` or `..`.
+    fn assert_registered_in(&self, folder: &Path, case: &str) {
+        let stored = self.registered_path();
+        let path = Path::new(&stored);
+        assert!(path.is_absolute(), "{case}: {stored}");
+        assert!(
+            !stored
+                .split(['/', '\\'])
+                .any(|part| [".", ".."].contains(&part)),
+            "{case}: {stored}"
+        );
+        assert_eq!(
+            path.canonicalize().unwrap(),
+            folder.canonicalize().unwrap(),
+            "{case}"
+        );
+    }
+}
+
+/// Amplitude Studio and the other folders cannot use a path that is relative to this one.
+#[tokio::test]
+async fn test_register_stores_the_full_path() {
+    let flow = fresh_project().await;
+    let (project, workspace) = (flow.project(), flow.workspace.path());
+    let dotted = workspace.join("game/../game/.");
+    for (dir, path) in [
+        (project.as_path(), Some(".")),
+        (&project, Some("./")),
+        (&project, Some("../game")),
+        (&project, Some("sources/..")),
+        (&project, None),
+        (workspace, Some("game")),
+        (workspace, Some("./game/")),
+        (workspace, dotted.to_str()),
+    ] {
+        let case = format!("{path:?} from {}", dir.display());
+        let args: Vec<&str> = ["project", "register"].into_iter().chain(path).collect();
+        flow.am_in(dir, &args).await.0.unwrap();
+        flow.assert_registered_in(&project, &case);
+
+        // Found by name from any folder, and by folder.
+        let (result, _) = flow.am_in(workspace, &["project", "info", "game"]).await;
+        result.unwrap_or_else(|e| panic!("{case}: {e:#}"));
+        flow.ok(&["project", "unregister", "game"]).await;
+    }
+
+    flow.ok(&["project", "register", "."]).await;
+    let info = flow.ok(&["project", "info"]).await;
+    assert_eq!(info.last_success().unwrap()["registered"], true);
+}
+
+/// For the system, the `..` after a link is the parent of the target of the link.
+#[cfg(unix)]
+#[tokio::test]
+async fn test_register_follows_the_links_before_a_parent_folder() {
+    let flow = fresh_project().await;
+    let elsewhere = flow.workspace.path().join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join("deep")).unwrap();
+    std::fs::rename(flow.project(), elsewhere.join("game")).unwrap();
+    std::fs::create_dir_all(flow.project()).unwrap();
+    let link = flow.workspace.path().join("link");
+    link_directory(&elsewhere.join("deep"), &link);
+
+    let args = ["project", "register", "link/../game"];
+    flow.am_in(flow.workspace.path(), &args).await.0.unwrap();
+    flow.assert_registered_in(&elsewhere.join("game"), "link/../game");
+}
+
+#[tokio::test]
+async fn test_register_again_repairs_a_relative_path() {
+    let flow = fresh_project().await;
+    let (project, workspace) = (flow.project(), flow.workspace.path());
+    let full = project.to_str().unwrap();
+    for stored in [".", "game", "../game", "a/folder/of/another/day"] {
+        for (dir, path) in [
+            (project.as_path(), None),
+            (&project, Some(".")),
+            (workspace, Some("game")),
+            (workspace, Some(full)),
+        ] {
+            let case = format!("{stored} with {path:?} from {}", dir.display());
+            flow.register_as_typed(stored);
+
+            // The other commands do not guess.
+            flow.ok(&["project", "info"]).await;
+            assert_eq!(flow.registered_path(), stored, "{case}");
+
+            let args: Vec<&str> = ["project", "register"].into_iter().chain(path).collect();
+            let (result, _) = flow.am_in(dir, &args).await;
+            result.unwrap_or_else(|e| panic!("{case}: {e:#}"));
+            flow.assert_registered_in(&project, &case);
+
+            let list = flow.ok(&["project", "list"]).await;
+            let projects = list.last_table().unwrap().1;
+            assert_eq!(projects.as_array().unwrap().len(), 1, "{case}");
+            assert_eq!(projects[0]["favorite"], true, "{case}");
+            flow.ok(&["project", "unregister", "game"]).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_info_can_register_a_project_that_has_a_relative_path() {
+    let flow = fresh_project().await;
+    flow.register_as_typed(".");
+    let input = ScriptedInput::new(&[], &[]).with_confirms(&[true]);
+    let output = CaptureOutput::interactive();
+    flow.am_to(&flow.project(), &["project", "info"], &input, &output)
+        .await
+        .unwrap();
+    input.assert_all_consumed();
+    flow.assert_registered_in(&flow.project(), "info");
+}
+
+/// The relative path leads to a project from here, and it is not the one to register.
+#[tokio::test]
+async fn test_register_asks_before_it_forgets_another_project_with_a_relative_path() {
+    let flow = fresh_project().await;
+    let workspace = flow.workspace.path();
+    let other = workspace.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::copy(flow.project().join(".amproject"), other.join(".amproject")).unwrap();
+    flow.register_as_typed("other");
+
+    let args = ["project", "register", "game"];
+    let no = ScriptedInput::new(&[], &[]).with_confirms(&[false]);
+    let (result, _) = flow.am_with(workspace, &args, &no).await;
+    assert_eq!(
+        code_of(&result.unwrap_err()),
+        codes::ERR_PROJECT_ALREADY_EXISTS
+    );
+    assert_eq!(flow.registered_path(), "other");
+
+    let yes = ScriptedInput::new(&[], &[]).with_confirms(&[true]);
+    flow.am_with(workspace, &args, &yes).await.0.unwrap();
+    flow.assert_registered_in(&flow.project(), "accepted");
+}
+
+/// It would delete a folder of the current one, whatever it is.
+#[tokio::test]
+async fn test_unregister_does_not_delete_the_files_of_a_relative_path() {
+    let flow = fresh_project().await;
+    flow.register_as_typed(".");
+    let unrelated = flow.workspace.path().join("unrelated");
+    std::fs::create_dir_all(&unrelated).unwrap();
+    std::fs::write(unrelated.join("work.txt"), b"work").unwrap();
+
+    let args = ["project", "unregister", "game", "--delete-files"];
+    let (result, _) = flow.am_in(&unrelated, &args).await;
+    assert_eq!(code_of(&result.unwrap_err()), codes::ERR_VALIDATION_FIELD);
+    assert!(unrelated.join("work.txt").exists());
+    assert_eq!(flow.registered_path(), ".");
+
+    flow.ok(&["project", "register"]).await;
+    flow.am_in(&unrelated, &args).await.0.unwrap();
+    assert!(!flow.project().exists());
+    assert!(unrelated.join("work.txt").exists());
 }

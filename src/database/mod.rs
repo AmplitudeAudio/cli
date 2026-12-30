@@ -238,6 +238,16 @@ pub fn db_set_project_favorite(
     Ok(rows > 0)
 }
 
+/// Update the path of a project. Returns whether a row was affected.
+pub fn db_set_project_path(id: i32, path: &str, database: Option<Arc<Database>>) -> Result<bool> {
+    let db = database.as_ref().context(ERR_DATABASE_NOT_AVAILABLE)?;
+
+    let query = db.prepare("UPDATE projects SET path = ?1 WHERE id = ?2")?;
+
+    let rows = query.execute(rusqlite::params![path, id])?;
+    Ok(rows > 0)
+}
+
 /// Get a project by its filesystem path from the database.
 pub fn db_get_project_by_path(
     path: &str,

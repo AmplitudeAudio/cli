@@ -12,13 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use colored::*;
 use log::info;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::project_build_output::BuildFolders;
@@ -32,14 +32,15 @@ use crate::{
     common::{
         amignore::AmIgnore,
         errors::{CliError, codes, project_already_exists, project_not_initialized},
+        paths::{full_path, without_dots},
         utils::{count_assets_by_type, read_amproject_file, validate_project_name},
     },
     config::sdk::discover_sdk,
     database::{
         Database, db_create_project, db_forget_project, db_get_project_by_name,
         db_get_project_by_path, db_get_projects_filtered, db_get_templates,
-        db_set_project_favorite,
-        entities::{ProjectConfiguration, Template},
+        db_set_project_favorite, db_set_project_path,
+        entities::{Project, ProjectConfiguration, Template},
     },
     forms::fader::fader_warnings,
     input::Input,
@@ -363,19 +364,22 @@ async fn handle_register_project_command(
     let amproject_content = fs::read_to_string(&amproject)?;
     let project_config: ProjectConfiguration = serde_json::from_str(&amproject_content)?;
     let project_name = project_config.name.clone();
+    let folder = full_path(path)
+        .with_context(|| format!("Failed to find the full path of {}", path.display()))?;
+    let project = project_config.to_project(
+        folder
+            .to_str()
+            .context("The path of the project is not valid Unicode")?,
+    );
 
     if let Ok(Some(p)) = db_get_project_by_name(project_name.as_str(), database.clone()) {
-        let normalized_existing = normalize_path(std::path::Path::new(&p.path));
-        let normalized_new = normalize_path(path);
-
-        if normalized_existing == normalized_new {
-            output.success(
-                json!(format!(
-                    "Project {} is already registered",
-                    project_config.name
-                )),
-                None,
-            );
+        if is_same_project(&p, &folder) {
+            let mut message = format!("Project {project_name} is already registered");
+            if p.path != project.path {
+                db_set_project_path(p.id.unwrap(), &project.path, database)?;
+                message += &format!(". Its path was '{}', and is now {}", p.path, project.path);
+            }
+            output.success(json!(message), None);
             return Ok(());
         }
 
@@ -398,7 +402,7 @@ async fn handle_register_project_command(
         }
     }
 
-    register_project(&project_config, path, database)?;
+    db_create_project(&project, database)?;
 
     output.success(
         json!(format!(
@@ -411,6 +415,17 @@ async fn handle_register_project_command(
     Ok(())
 }
 
+/// Whether a registered project is the one of the same name in `folder`.
+///
+/// Older versions stored a relative path as it was typed, and no one knows from which folder. Such
+/// a path is of another project only when it leads to one of the same name from here.
+fn is_same_project(registered: &Project, folder: &Path) -> bool {
+    let path = Path::new(&registered.path);
+    same_file::is_same_file(path, folder).unwrap_or(false)
+        || (path.is_relative()
+            && !read_amproject_file(path).is_ok_and(|other| other.name == registered.name))
+}
+
 async fn handle_unregister_project_command(
     name: &str,
     delete: &bool,
@@ -419,6 +434,19 @@ async fn handle_unregister_project_command(
     output: &dyn Output,
 ) -> anyhow::Result<()> {
     if let Ok(Some(p)) = db_get_project_by_name(name, database.clone()) {
+        if *delete && Path::new(&p.path).is_relative() {
+            return Err(CliError::new(
+                codes::ERR_VALIDATION_FIELD,
+                format!("Cannot delete the files of project '{name}'"),
+                "It is registered with a relative path, which does not tell where it is",
+            )
+            .with_context(p.path)
+            .with_suggestion(
+                "Run 'am project register' in the folder of the project, then try again",
+            )
+            .into());
+        }
+
         output.progress("Unregistering project...");
         db_forget_project(p.id.unwrap(), database.clone())?;
 
@@ -655,9 +683,7 @@ async fn handle_info_current_dir(
 
                 match input.confirm("Would you like to register it now?", Some(false)) {
                     Ok(true) => {
-                        let project = config.to_project(cwd_str);
-                        db_create_project(&project, database)?;
-                        output.success(json!("Project registered successfully!"), None);
+                        handle_register_project_command(cwd, database, input, output).await?;
                     }
                     Ok(false) | Err(_) => {
                         output.progress(&format!(
@@ -718,38 +744,8 @@ fn display_project_info(
     }
 }
 
-fn normalize_path(path: &std::path::Path) -> String {
-    // Normalize the path by resolving . and .. components
-    // without requiring the path to exist (unlike canonicalize)
-    let mut components = Vec::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::Prefix(_) | std::path::Component::RootDir => {
-                components.push(component);
-            }
-            std::path::Component::CurDir => {
-                // Skip . components
-            }
-            std::path::Component::ParentDir => {
-                // Pop the last component if it's a normal directory
-                if let Some(last) = components.last() {
-                    if matches!(last, std::path::Component::Normal(_)) {
-                        components.pop();
-                    } else {
-                        components.push(component);
-                    }
-                } else {
-                    components.push(component);
-                }
-            }
-            std::path::Component::Normal(_) => {
-                components.push(component);
-            }
-        }
-    }
-
-    let normalized: std::path::PathBuf = components.iter().collect();
-    normalized.to_str().unwrap_or_default().to_string()
+fn normalize_path(path: &Path) -> String {
+    without_dots(path).to_str().unwrap_or_default().to_string()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -944,14 +940,6 @@ fn validate_name(name: &str) -> Result<Validation, CustomUserError> {
 
 pub(super) fn transform_name(name: &str) -> String {
     name.to_lowercase().replace([' ', '-'], "_")
-}
-
-fn register_project(
-    config: &ProjectConfiguration,
-    path: &std::path::Path,
-    database: Option<Arc<Database>>,
-) -> Result<bool> {
-    db_create_project(&config.to_project(path.to_str().unwrap()), database.clone())
 }
 
 // =============================================================================
