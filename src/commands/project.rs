@@ -21,6 +21,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::project_build_output::BuildFolders;
 use super::project_root_files::{RootFileFinding, validate_root_files};
 use crate::compiler;
 use crate::{
@@ -1410,6 +1411,21 @@ async fn handle_build_project_command(
 
     output.progress(&format!("Building project '{}'...", project_config.name));
 
+    // Before anything is written: the build must not touch the sources and the audio.
+    let sources_dir = current_dir.join(&project_config.sources_dir);
+    let data_dir = current_dir.join(&project_config.data_dir);
+    let build_dir = match output_dir {
+        Some(dir) => dir,
+        None => current_dir.join(&project_config.build_dir),
+    };
+    let folders = BuildFolders {
+        project_root: &current_dir,
+        sources_dir: &sources_dir,
+        data_dir: &data_dir,
+        build_dir: &build_dir,
+    };
+    folders.check(clean, &ALL_VALIDATED_TYPES)?;
+
     // Step 1: Require SDK
     let sdk = match discover_sdk() {
         Ok(sdk) => sdk,
@@ -1434,7 +1450,6 @@ async fn handle_build_project_command(
     let validator = ProjectValidator::new(current_dir.clone(), output)?;
     let context = ProjectContext::new(current_dir.clone()).with_validator(validator);
 
-    let sources_dir = current_dir.join(&project_config.sources_dir);
     let asset_types = ALL_VALIDATED_TYPES.to_vec();
 
     let mut validation_errors: Vec<ValidationResult> = Vec::new();
@@ -1530,13 +1545,7 @@ async fn handle_build_project_command(
 
     output.progress("Validation passed.");
 
-    // Step 3: Determine output directory
-    let build_dir = match output_dir {
-        Some(dir) => dir,
-        None => current_dir.join(&project_config.build_dir),
-    };
-
-    // Step 4: Clean if requested
+    // Step 3: Clean if requested
     if clean && build_dir.exists() {
         output.progress(&format!(
             "Cleaning build directory: {}...",
@@ -1547,7 +1556,7 @@ async fn handle_build_project_command(
 
     fs::create_dir_all(&build_dir)?;
 
-    // Step 5: Compile assets to FlatBuffers binaries
+    // Step 4: Compile assets to FlatBuffers binaries
     output.progress("Compiling assets...");
 
     let build_summary = compiler::compile_project(
@@ -1559,14 +1568,13 @@ async fn handle_build_project_command(
         output,
     )?;
 
-    // Step 6: Copy data files (audio files)
-    let data_dir = current_dir.join(&project_config.data_dir);
+    // Step 5: Copy data files (audio files)
     let mut data_files_copied: usize = 0;
     let mut data_copy_errors: Vec<(String, String)> = Vec::new();
     let mut total_size: u64 = build_summary.total_bytes;
 
     if data_dir.exists() {
-        let dest_data_dir = build_dir.join(&project_config.data_dir);
+        let dest_data_dir = folders.built_data_dir();
         fs::create_dir_all(&dest_data_dir)?;
 
         output.progress("Copying data files...");
@@ -1590,7 +1598,7 @@ async fn handle_build_project_command(
         }
     }
 
-    // Step 7: Report results
+    // Step 6: Report results
     let mut all_errors: Vec<(String, String)> = build_summary.errors.clone();
     all_errors.extend(data_copy_errors);
     let has_errors = !all_errors.is_empty();
@@ -1666,6 +1674,9 @@ async fn handle_build_project_command(
 
 /// Recursively copy a directory's contents.
 /// Returns (files_copied, total_bytes, errors).
+///
+/// A file that is its own destination, directly or through a link, is left as it is and counted:
+/// copying a file onto itself empties it.
 type CopyDirResult = (usize, u64, Vec<(String, String)>);
 fn copy_dir_recursive(
     src: &std::path::Path,
@@ -1695,6 +1706,9 @@ fn copy_dir_recursive(
             if fail_fast && !errors.is_empty() {
                 return Ok((count, bytes, errors));
             }
+        } else if same_file::is_same_file(&path, &dest_path).unwrap_or(false) {
+            count += 1;
+            bytes += entry.metadata()?.len();
         } else {
             match fs::copy(&path, &dest_path) {
                 Ok(b) => {

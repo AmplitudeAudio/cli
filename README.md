@@ -107,7 +107,8 @@ am asset attenuation delete room
 - `update` changes only what you ask for. It keeps the keys it does not know, so you can edit the files by hand.
 - `am project validate` checks all the assets, the bus files and the engine configs. Options such as `--sounds-only`
   narrow the check.
-- `am project build` compiles what changed. `--clean` starts from an empty `build/` folder.
+- `am project build` compiles what changed, and copies the audio files to `build/data/`. `--clean` starts from an empty
+  `build/` folder.
 
 ## Use it in scripts and CI
 

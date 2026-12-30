@@ -26,9 +26,16 @@ version that ships it. Each version uses the sections it needs among `Added`, `C
   1.0.0. `--action wait:500` still works. In the JSON sources, replace `"targets": [500]` with `"parameters": [500]`:
   `am` refuses the events which still have the old form.
 - `am project build` refuses a collection when `sounds_type` does not have one valid type for each entry of `sounds`.
+- `am project build` always copies the audio to the `data` folder of the build, where the SDK looks for it, and no longer
+  to a folder with the name of `data_dir`.
+- `am project build` refuses a build folder inside `data_dir`, and `--clean` refuses to empty a folder that holds the
+  project, its sources or its audio.
 
 ### Fixed
 
+- `am project build` could empty the audio files of a project. It happened when `data_dir` was outside the project, as in
+  the sample project of the SDK: the build copied each audio file onto itself.
+- `am project build --clean` deleted the project when the build folder was the folder of the project.
 - `am project validate` refused an attenuation without coefficients for its air absorption, even with the air absorption
   disabled.
 - The weights of the sounds of a random collection were lost when compiling, so all its sounds had the same chance to

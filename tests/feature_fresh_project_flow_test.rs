@@ -294,6 +294,108 @@ async fn test_build_compiles_the_files_in_the_sources_dir() {
     );
 }
 
+const AUDIO: &[u8] = b"not really a sound, but not empty";
+
+/// A fresh project whose `.amproject` names these directories, with one audio file.
+async fn project_with_audio(data_dir: &str, build_dir: &str) -> (Flow, PathBuf) {
+    let flow = fresh_project().await;
+    edit_amproject(&flow.project(), "data_dir", data_dir);
+    edit_amproject(&flow.project(), "build_dir", build_dir);
+    let audio = flow.project().join(data_dir).join("steps/a.wav");
+    std::fs::create_dir_all(audio.parent().unwrap()).unwrap();
+    std::fs::write(&audio, AUDIO).unwrap();
+    (flow, audio)
+}
+
+/// The engine opens every sound in the `data` folder of the build, whatever `data_dir` is.
+#[tokio::test]
+async fn test_build_puts_the_audio_in_the_data_folder_of_the_build() {
+    for (data_dir, build_dir) in [
+        ("data", "build"),
+        ("audio/raw", "build"),
+        ("../audio", "build"),
+        // The layout of the sample project of the SDK.
+        ("../assets/data", "../am_build"),
+    ] {
+        let (flow, audio) = project_with_audio(data_dir, build_dir).await;
+        let output = flow.ok(&["project", "build"]).await;
+        assert_eq!(output.last_success().unwrap()["data_files"], 1);
+        let built = flow.project().join(build_dir).join("data/steps/a.wav");
+        assert_eq!(std::fs::read(&audio).unwrap(), AUDIO, "{data_dir}: source");
+        assert_eq!(std::fs::read(built).unwrap(), AUDIO, "{data_dir}: build");
+    }
+}
+
+#[tokio::test]
+async fn test_build_keeps_audio_that_is_already_in_the_build() {
+    let (flow, audio) = project_with_audio("build/data", "build").await;
+    let output = flow.ok(&["project", "build"]).await;
+    assert_eq!(output.last_success().unwrap()["data_files"], 1);
+    assert_eq!(std::fs::read(audio).unwrap(), AUDIO);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_build_keeps_audio_linked_from_the_build() {
+    let (flow, audio) = project_with_audio("data", "build").await;
+    let linked = flow.project().join("build/data/steps");
+    std::fs::create_dir_all(linked.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(audio.parent().unwrap(), linked).unwrap();
+    flow.ok(&["project", "build"]).await;
+    assert_eq!(std::fs::read(audio).unwrap(), AUDIO);
+}
+
+/// Copying a folder into itself never ends.
+#[tokio::test]
+async fn test_build_refuses_a_build_inside_the_audio_folder() {
+    for data_dir in ["", "."] {
+        let (flow, audio) = project_with_audio(data_dir, "build").await;
+        let (result, _) = flow.am(&["project", "build"]).await;
+        assert_eq!(
+            code_of(&result.unwrap_err()),
+            codes::ERR_BUILD_UNSAFE_OUTPUT
+        );
+        assert!(!flow.project().join("build/data").exists());
+        assert_eq!(std::fs::read(audio).unwrap(), AUDIO);
+    }
+}
+
+#[tokio::test]
+async fn test_clean_never_deletes_the_project_or_its_files() {
+    let (flow, audio) = project_with_audio("data", "build").await;
+    std::fs::create_dir_all(flow.sources().join("sounds/steps")).unwrap();
+    for output in [
+        ".",
+        "..",
+        "data",
+        "sources",
+        "sources/sounds",
+        "sources/sounds/steps",
+        "not_there/../sources",
+    ] {
+        let args = ["project", "build", "--clean", "--output", output];
+        let (result, _) = flow.am(&args).await;
+        assert_eq!(
+            code_of(&result.expect_err(output)),
+            codes::ERR_BUILD_UNSAFE_OUTPUT,
+            "{output}"
+        );
+        assert!(flow.sources().join("pc.config.json").exists(), "{output}");
+        assert_eq!(std::fs::read(&audio).unwrap(), AUDIO, "{output}");
+    }
+}
+
+#[tokio::test]
+async fn test_clean_still_empties_the_build_folder() {
+    let (flow, audio) = project_with_audio("data", "build").await;
+    let old = flow.project().join("build/sounds/old.amsound");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, "old").unwrap();
+    flow.ok(&["project", "build", "--clean"]).await;
+    assert!(!old.exists());
+    assert_eq!(std::fs::read(audio).unwrap(), AUDIO);
+}
+
 /// A project of the default template, turned into a template named `studio`.
 async fn flow_with_custom_template() -> (Flow, PathBuf) {
     let flow = fresh_project().await;

@@ -115,6 +115,9 @@ pub mod codes {
 
     /// Build I/O error (e.g., cannot write output file)
     pub const ERR_BUILD_IO: i32 = -27003;
+
+    /// The build folder would overwrite or delete files of the project
+    pub const ERR_BUILD_UNSAFE_OUTPUT: i32 = -27004;
 }
 
 /// Structured CLI error with What/Why/Fix components.
@@ -249,6 +252,7 @@ pub fn error_type_name(code: i32) -> String {
         codes::ERR_BUILD_COMPILE_FAILED => "build_compile_failed".to_string(),
         codes::ERR_BUILD_SCHEMA_NOT_FOUND => "build_schema_not_found".to_string(),
         codes::ERR_BUILD_IO => "build_io_error".to_string(),
+        codes::ERR_BUILD_UNSAFE_OUTPUT => "build_unsafe_output".to_string(),
 
         _ => "unknown_error".to_string(),
     }
@@ -333,6 +337,10 @@ pub fn error_suggestion(code: i32) -> String {
             "Verify that AM_SDK_PATH points to an SDK with schemas/ directory".to_string()
         }
         codes::ERR_BUILD_IO => "Check file permissions and disk space".to_string(),
+        codes::ERR_BUILD_UNSAFE_OUTPUT => {
+            "Use a build folder that does not hold the project, its sources or its audio"
+                .to_string()
+        }
 
         // Generic fallbacks by range
         -31999..=-31000 => "Check your input values and try again".to_string(),
