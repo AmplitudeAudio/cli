@@ -396,6 +396,75 @@ async fn test_clean_still_empties_the_build_folder() {
     assert_eq!(std::fs::read(audio).unwrap(), AUDIO);
 }
 
+/// A fresh project with a broken file of each sort, named `tests.broken`.
+async fn project_with_broken_files() -> Flow {
+    let flow = fresh_project().await;
+    for file in [
+        "sounds/tests.broken.json",
+        "pipelines/deep/tests.broken.json",
+        "tests.broken.buses.json",
+        "tests.broken.config.json",
+    ] {
+        let path = flow.sources().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, r#"{"id": 0}"#).unwrap();
+    }
+    flow
+}
+
+#[tokio::test]
+async fn test_validate_and_build_skip_the_files_of_amignore() {
+    let flow = project_with_broken_files().await;
+    assert!(flow.am(&["project", "validate"]).await.0.is_err());
+    assert!(flow.am(&["project", "build"]).await.0.is_err());
+
+    let ignore = flow.project().join(".amignore");
+    std::fs::write(ignore, "# Test files\n**/tests.*.json\n").unwrap();
+    let output = flow.ok(&["project", "validate"]).await;
+    let summary = &output.last_success().unwrap()["summary"];
+    assert_eq!(summary["sounds"], 0);
+    assert_eq!(summary["buses"], 1);
+    assert_eq!(summary["engine_configs"], 1);
+
+    flow.ok(&["project", "build"]).await;
+    let build = flow.project().join("build");
+    assert!(build.join("pipelines/pc.ampipeline").exists());
+    for skipped in [
+        "sounds/tests.broken.amsound",
+        "pipelines/deep/tests.broken.ampipeline",
+        "tests.broken.buses.ambus",
+        "tests.broken.config.amconfig",
+    ] {
+        assert!(!build.join(skipped).exists(), "{skipped}");
+    }
+}
+
+/// The build does not have the ignored asset, so the game would not find it.
+#[tokio::test]
+async fn test_validate_refuses_a_reference_to_an_ignored_file() {
+    let flow = fresh_project().await;
+    std::fs::write(flow.project().join("data/step.wav"), b"").unwrap();
+    for args in [
+        "asset sound create step --file step.wav --bus master",
+        "asset event create walk --action play:step",
+        "project validate",
+    ] {
+        let args: Vec<&str> = args.split(' ').collect();
+        flow.ok(&args).await;
+    }
+
+    let ignore = flow.project().join(".amignore");
+    std::fs::write(ignore, "sources/sounds/\n").unwrap();
+    let (result, output) = flow.am(&["project", "validate"]).await;
+    assert!(result.is_err());
+    assert_eq!(
+        names(&output, "errors", "file"),
+        ["sources/events/walk.json"]
+    );
+    let (result, _) = flow.am(&["project", "build"]).await;
+    assert!(result.is_err());
+}
+
 /// A project of the default template, turned into a template named `studio`.
 async fn flow_with_custom_template() -> (Flow, PathBuf) {
     let flow = fresh_project().await;

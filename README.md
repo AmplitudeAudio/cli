@@ -109,6 +109,8 @@ am asset attenuation delete room
   narrow the check.
 - `am project build` compiles what changed, and copies the audio files to `build/data/`. `--clean` starts from an empty
   `build/` folder.
+- A `.amignore` file at the root of the project lists the files that are not part of it, in the format of a
+  `.gitignore`. `validate` and `build` skip them.
 
 ## Use it in scripts and CI
 

@@ -24,6 +24,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::assets::{AssetType, ProjectValidator};
+use crate::common::amignore::AmIgnore;
 use crate::common::utils::config_write_dir;
 use crate::forms::references::RefTarget;
 use crate::services::engine_config::reference_problems;
@@ -32,8 +33,8 @@ use serde_json::Value;
 
 use crate::assets::{
     ValidationError,
-    bus::{scan_bus_files, validate_bus_file},
-    engine_config::{scan_engine_configs, validate_engine_config},
+    bus::{scan_bus_files_except, validate_bus_file},
+    engine_config::{scan_engine_configs_except, validate_engine_config},
 };
 
 /// Which kind of root-level file a finding is about.
@@ -115,6 +116,7 @@ fn unreadable(
 /// and project root; a file is checked once).
 pub(super) fn validate_root_files(
     project_root: &Path,
+    ignore: &AmIgnore,
     validator: Option<&ProjectValidator>,
     buses: bool,
     engine_configs: bool,
@@ -124,6 +126,7 @@ pub(super) fn validate_root_files(
         check_files(
             &mut report,
             project_root,
+            ignore,
             RootFileKind::Buses,
             validate_bus_file,
         );
@@ -132,11 +135,12 @@ pub(super) fn validate_root_files(
         check_files(
             &mut report,
             project_root,
+            ignore,
             RootFileKind::EngineConfig,
             validate_engine_config,
         );
         if let Some(validator) = validator {
-            check_config_references(&mut report, project_root, validator);
+            check_config_references(&mut report, project_root, ignore, validator);
         }
     }
     report
@@ -148,9 +152,10 @@ pub(super) fn validate_root_files(
 fn check_config_references(
     report: &mut RootFileReport,
     project_root: &Path,
+    ignore: &AmIgnore,
     validator: &ProjectValidator,
 ) {
-    let Ok(configs) = scan_engine_configs(project_root) else {
+    let Ok(configs) = scan_engine_configs_except(project_root, ignore) else {
         return;
     };
     let pipelines: Vec<String> = validator
@@ -158,7 +163,7 @@ fn check_config_references(
         .into_iter()
         .map(|p| p.name)
         .collect();
-    let bus_files: Vec<String> = scan_bus_files(project_root)
+    let bus_files: Vec<String> = scan_bus_files_except(project_root, ignore)
         .map(|scan| scan.files.into_iter().map(|f| f.name).collect())
         .unwrap_or_default();
     for config in configs.files {
@@ -178,11 +183,12 @@ fn check_config_references(
 fn check_files(
     report: &mut RootFileReport,
     project_root: &Path,
+    ignore: &AmIgnore,
     kind: RootFileKind,
     rules: fn(&Value) -> Result<(), ValidationError>,
 ) {
     let (files, problems): (Vec<(PathBuf, Value)>, Vec<String>) = match kind {
-        RootFileKind::Buses => match scan_bus_files(project_root) {
+        RootFileKind::Buses => match scan_bus_files_except(project_root, ignore) {
             Ok(scan) => (
                 scan.files.into_iter().map(|f| (f.path, f.value)).collect(),
                 // Id collisions are advice for `am asset bus`, not file errors.
@@ -193,7 +199,7 @@ fn check_files(
             ),
             Err(e) => (Vec::new(), vec![e.to_string()]),
         },
-        RootFileKind::EngineConfig => match scan_engine_configs(project_root) {
+        RootFileKind::EngineConfig => match scan_engine_configs_except(project_root, ignore) {
             Ok(scan) => (
                 scan.files.into_iter().map(|f| (f.path, f.value)).collect(),
                 scan.problems,

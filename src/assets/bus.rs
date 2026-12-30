@@ -32,6 +32,7 @@ use serde_json::Value;
 
 use crate::assets::ValidationError;
 use crate::assets::extensions::FADER_ALGORITHM_NAMES;
+use crate::common::amignore::AmIgnore;
 use crate::common::errors::{CliError, codes};
 use crate::common::utils::{config_write_dir, project_config_dirs};
 
@@ -84,9 +85,14 @@ pub fn bus_file_path(project_root: &Path, name: &str) -> PathBuf {
 /// project root when different), sorted by name. A name found in both
 /// places is read once, from the sources dir.
 pub fn scan_bus_files(project_root: &Path) -> Result<BusFileScan> {
+    scan_bus_files_except(project_root, &AmIgnore::none())
+}
+
+/// [`scan_bus_files`] without the ignored files.
+pub fn scan_bus_files_except(project_root: &Path, ignore: &AmIgnore) -> Result<BusFileScan> {
     let mut scan = BusFileScan::default();
     for dir in project_config_dirs(project_root) {
-        let found = scan_bus_dir(&dir)?;
+        let found = scan_bus_dir(&dir, ignore)?;
         for file in found.files {
             if !scan.files.iter().any(|f| f.name == file.name) {
                 scan.files.push(file);
@@ -99,14 +105,14 @@ pub fn scan_bus_files(project_root: &Path) -> Result<BusFileScan> {
     Ok(scan)
 }
 
-fn scan_bus_dir(root: &Path) -> Result<BusFileScan> {
+fn scan_bus_dir(root: &Path, ignore: &AmIgnore) -> Result<BusFileScan> {
     let mut scan = BusFileScan::default();
     let entries =
         fs::read_dir(root).with_context(|| format!("Failed to read {}", root.display()))?;
     let mut paths: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file())
+        .filter(|p| p.is_file() && !ignore.is_ignored(p))
         .collect();
     paths.sort();
 

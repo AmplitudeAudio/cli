@@ -28,6 +28,7 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use walkdir::WalkDir;
 
+use crate::common::amignore::AmIgnore;
 use crate::common::files::atomic_write;
 use crate::config::sdk::SdkLocation;
 use crate::schema::header;
@@ -244,6 +245,8 @@ pub fn discover_files(sources_dir: &Path, entry: &ConversionEntry) -> Vec<PathBu
 /// The bus and engine config files can also be in `project_root`, as in templates. The ones in
 /// `sources_dir` win over those of the same name.
 ///
+/// The files of the `.amignore` of the project are skipped.
+///
 /// When `fail_fast` is `true`, the first compilation error aborts the
 /// entire build. Otherwise errors are collected in `BuildSummary.errors`.
 pub fn compile_project(
@@ -255,6 +258,7 @@ pub fn compile_project(
     output: &dyn crate::presentation::Output,
 ) -> Result<BuildSummary> {
     let entries = get_conversion_entries();
+    let ignore = AmIgnore::load(project_root)?;
     let mut summary = BuildSummary::default();
 
     for entry in &entries {
@@ -270,9 +274,12 @@ pub fn compile_project(
         };
 
         let mut files = discover_files(sources_dir, entry);
+        files.retain(|file| !ignore.is_ignored(file));
         if entry.subdir.is_empty() && project_root != sources_dir {
             for file in discover_files(project_root, entry) {
-                if !files.iter().any(|f| f.file_name() == file.file_name()) {
+                if !ignore.is_ignored(&file)
+                    && !files.iter().any(|f| f.file_name() == file.file_name())
+                {
                     files.push(file);
                 }
             }

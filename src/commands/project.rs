@@ -30,6 +30,7 @@ use crate::{
         Soundbank, Switch, SwitchContainer,
     },
     common::{
+        amignore::AmIgnore,
         errors::{CliError, codes, project_already_exists, project_not_initialized},
         utils::{count_assets_by_type, read_amproject_file, validate_project_name},
     },
@@ -1105,7 +1106,8 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
     };
 
     // Build project context with validator for cross-reference checking
-    let validator = ProjectValidator::new(current_dir.clone(), output)?;
+    let ignore = AmIgnore::load(&current_dir)?;
+    let validator = ProjectValidator::new_except(current_dir.clone(), &ignore, output)?;
     let context = ProjectContext::new(current_dir.clone()).with_validator(validator);
 
     // Determine which types to validate
@@ -1148,7 +1150,7 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
             };
 
             let path = entry.path();
-            if path.extension().is_none_or(|ext| ext != "json") {
+            if path.extension().is_none_or(|ext| ext != "json") || ignore.is_ignored(&path) {
                 continue;
             }
 
@@ -1192,6 +1194,7 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
 
     let root_report = validate_root_files(
         &current_dir,
+        &ignore,
         context.validator.as_ref(),
         scope.buses,
         scope.engine_configs,
@@ -1447,7 +1450,8 @@ async fn handle_build_project_command(
     // Step 2: Validate all assets first
     output.progress("Running validation...");
 
-    let validator = ProjectValidator::new(current_dir.clone(), output)?;
+    let ignore = AmIgnore::load(&current_dir)?;
+    let validator = ProjectValidator::new_except(current_dir.clone(), &ignore, output)?;
     let context = ProjectContext::new(current_dir.clone()).with_validator(validator);
 
     let asset_types = ALL_VALIDATED_TYPES.to_vec();
@@ -1464,7 +1468,9 @@ async fn handle_build_project_command(
             .into_iter()
             .filter_map(|e| e.ok())
             .filter(|e| {
-                e.file_type().is_file() && e.path().extension().is_some_and(|ext| ext == "json")
+                e.file_type().is_file()
+                    && e.path().extension().is_some_and(|ext| ext == "json")
+                    && !ignore.is_ignored(e.path())
             });
 
         for entry in walk {
