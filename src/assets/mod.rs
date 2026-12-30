@@ -77,6 +77,7 @@ mod event;
 pub mod event_actions;
 /// FaderAlgorithm enum and convenience extension methods for generated SDK types.
 pub mod extensions;
+pub(crate) mod files;
 mod pipeline;
 mod pipeline_graph;
 mod rtpc;

@@ -28,6 +28,7 @@ use crate::{
     assets::{
         Asset, AssetType, Collection, Effect, Event, ProjectContext, ProjectValidator, Sound,
         Soundbank, Switch, SwitchContainer,
+        files::{AssetFiles, list_asset_files},
     },
     common::{
         amignore::AmIgnore,
@@ -1118,38 +1119,17 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
             continue;
         }
 
-        let entries = match fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) => {
-                warnings.push(format!(
-                    "Cannot read {} directory: {}",
-                    asset_type.directory_name(),
-                    e
-                ));
-                continue;
-            }
-        };
+        let list = list_asset_files(&dir, &ignore);
+        warnings.extend(unreadable_folders(&list));
 
         let mut type_count: usize = 0;
 
-        for entry in entries {
-            let entry = match entry {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-
-            let path = entry.path();
-            if path.extension().is_none_or(|ext| ext != "json") || ignore.is_ignored(&path) {
-                continue;
-            }
-
-            let filename = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-
-            let relative_path = format!("sources/{}/{}", asset_type.directory_name(), filename);
+        for path in list.files {
+            let relative_path = format!(
+                "sources/{}/{}",
+                asset_type.directory_name(),
+                path.strip_prefix(&dir).unwrap_or(&path).display()
+            );
 
             output.progress(&format!("  Validating {}...", relative_path));
 
@@ -1302,6 +1282,12 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
     }
 
     Ok(())
+}
+
+/// The warnings about the folders whose assets are not checked.
+fn unreadable_folders(list: &AssetFiles) -> Vec<String> {
+    let warning = |error| format!("Cannot read a folder of assets: {error}");
+    list.errors.iter().map(warning).collect()
 }
 
 /// The warnings about the faders of a file that only a plugin can register.
@@ -1464,17 +1450,12 @@ async fn handle_build_project_command(
             continue;
         }
 
-        let walk = walkdir::WalkDir::new(&dir)
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.file_type().is_file()
-                    && e.path().extension().is_some_and(|ext| ext == "json")
-                    && !ignore.is_ignored(e.path())
-            });
+        let list = list_asset_files(&dir, &ignore);
+        for warning in unreadable_folders(&list) {
+            output.warning(&warning);
+        }
 
-        for entry in walk {
-            let path = entry.path().to_owned();
+        for path in list.files {
             let relative_path = path
                 .strip_prefix(&current_dir)
                 .unwrap_or(&path)

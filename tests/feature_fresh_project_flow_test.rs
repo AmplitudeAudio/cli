@@ -1089,3 +1089,139 @@ async fn test_unregister_does_not_delete_the_files_of_a_relative_path() {
     assert!(!flow.project().exists());
     assert!(unrelated.join("work.txt").exists());
 }
+
+/// The folder of every type of asset.
+const TYPE_DIRS: [&str; 10] = [
+    "sounds",
+    "collections",
+    "effects",
+    "switches",
+    "switch_containers",
+    "events",
+    "soundbanks",
+    "attenuators",
+    "rtpc",
+    "pipelines",
+];
+
+/// The `(file, error)` pairs of a report, sorted.
+fn problems(output: &CaptureOutput, key: &str) -> Vec<(String, String)> {
+    let mut problems: Vec<_> = names(output, key, "file")
+        .into_iter()
+        .zip(names(output, key, "error"))
+        .collect();
+    problems.sort();
+    problems
+}
+
+impl Flow {
+    fn write_source(&self, file: &str, content: &str) {
+        let path = self.sources().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+
+    /// Moves a source file to a folder below the one of its type.
+    fn move_source(&self, from: &str, to: &str) {
+        let content = std::fs::read_to_string(self.sources().join(from)).unwrap();
+        self.write_source(to, &content);
+        std::fs::remove_file(self.sources().join(from)).unwrap();
+    }
+
+    /// What `validate` and `build` both find wrong. They must agree.
+    async fn problems_of_validate_and_build(&self, case: &str) -> Vec<(String, String)> {
+        let (validated, output) = self.am(&["project", "validate"]).await;
+        let found = problems(&output, "errors");
+        let (built, output) = self.am(&["project", "build"]).await;
+        assert_eq!(validated.is_ok(), built.is_ok(), "{case}");
+        assert_eq!(found, problems(&output, "validation_errors"), "{case}");
+        found
+    }
+
+    /// A sound `step`, an event `walk` that plays it, and a sound `calm`, each in its own folder.
+    async fn with_assets_in_subfolders() -> Self {
+        let flow = fresh_project().await;
+        std::fs::write(flow.project().join("data/step.wav"), b"step").unwrap();
+        for args in [
+            "asset sound create step --file step.wav --bus master",
+            "asset sound create calm --file step.wav --bus master",
+            "asset event create walk --action play:step",
+        ] {
+            let args: Vec<&str> = args.split(' ').collect();
+            flow.ok(&args).await;
+        }
+        flow.move_source("sounds/step.json", "sounds/feet/grass/step.json");
+        flow.move_source("events/walk.json", "events/hero/walk.json");
+        flow
+    }
+}
+
+#[tokio::test]
+async fn test_validate_finds_the_same_problems_as_build_in_subfolders() {
+    let flow = fresh_project().await;
+    for dir in TYPE_DIRS {
+        flow.write_source(&format!("{dir}/deep/er/broken.json"), r#"{"id": 0}"#);
+        flow.write_source(&format!("{dir}/deep/ignored.json"), "not json");
+        flow.write_source(&format!("{dir}/deep/notes.txt"), "not an asset");
+    }
+    std::fs::write(flow.project().join(".amignore"), "ignored.json\n").unwrap();
+
+    let found = flow.problems_of_validate_and_build("broken files").await;
+    for dir in TYPE_DIRS {
+        let file = format!("sources/{dir}/deep/er/broken.json");
+        assert!(found.iter().any(|(f, _)| *f == file), "{file}: {found:?}");
+    }
+    assert!(!found.iter().any(|(f, _)| f.contains("ignored")));
+}
+
+#[tokio::test]
+async fn test_validate_counts_the_assets_in_subfolders() {
+    let flow = Flow::with_assets_in_subfolders().await;
+    let output = flow.ok(&["project", "validate"]).await;
+    let report = output.last_success().unwrap();
+    assert_eq!(report["summary"]["sounds"], 2);
+    assert_eq!(report["summary"]["events"], 1);
+    // With the pipeline, the bus file and the engine config of the template.
+    assert_eq!(report["total_validated"], 6);
+
+    let output = flow.ok(&["project", "build"]).await;
+    let built = &output.last_success().unwrap()["assets"];
+    assert_eq!(built["sounds"], 2);
+    assert_eq!(built["events"], 1);
+}
+
+#[tokio::test]
+async fn test_the_options_of_validate_follow_the_subfolders() {
+    let flow = Flow::with_assets_in_subfolders().await;
+    flow.write_source("sounds/feet/broken.json", r#"{"id": 0}"#);
+
+    let (result, output) = flow.am(&["project", "validate", "--sounds-only"]).await;
+    assert!(result.is_err());
+    assert_eq!(
+        names(&output, "errors", "file"),
+        ["sources/sounds/feet/broken.json"]
+    );
+    assert_eq!(output.last_success().unwrap()["total_validated"], 3);
+
+    let output = flow.ok(&["project", "validate", "--events-only"]).await;
+    assert_eq!(output.last_success().unwrap()["total_validated"], 1);
+}
+
+#[tokio::test]
+async fn test_validate_and_build_agree_on_references_between_folders() {
+    let flow = Flow::with_assets_in_subfolders().await;
+    let found = flow.problems_of_validate_and_build("valid").await;
+    assert_eq!(found, []);
+
+    // The same id and name in two folders.
+    let step = std::fs::read_to_string(flow.sources().join("sounds/feet/grass/step.json"));
+    flow.write_source("sounds/feet/stone/step.json", &step.unwrap());
+    flow.problems_of_validate_and_build("duplicates").await;
+
+    for file in ["feet/grass/step.json", "feet/stone/step.json"] {
+        std::fs::remove_file(flow.sources().join("sounds").join(file)).unwrap();
+    }
+    let found = flow.problems_of_validate_and_build("dangling").await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "sources/events/hero/walk.json");
+}

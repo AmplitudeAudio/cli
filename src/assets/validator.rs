@@ -36,6 +36,7 @@
 //! validator.validate_sound_exists(999)?;       // Err if no sound with ID 999
 //! ```
 
+use super::files::list_asset_files;
 use super::{AssetType, ValidationError, ValidationLayer};
 use crate::common::amignore::AmIgnore;
 use crate::common::errors::codes;
@@ -599,17 +600,7 @@ impl ProjectValidator {
         }
 
         // Walk recursively to handle subdirectories (e.g., sounds/footsteps/grass/)
-        for entry in walkdir::WalkDir::new(&dir).into_iter().flatten() {
-            let path = entry.into_path();
-
-            // Only process .json files
-            if !path.is_file() || path.extension().is_none_or(|ext| ext != "json") {
-                continue;
-            }
-            if ignore.is_ignored(&path) {
-                continue;
-            }
-
+        for path in list_asset_files(&dir, ignore).files {
             // Read and parse the JSON file
             let content = match fs::read_to_string(&path) {
                 Ok(c) => c,

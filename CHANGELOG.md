@@ -58,6 +58,9 @@ version that ships it. Each version uses the sections it needs among `Added`, `C
   project to correct a path that is already stored.
 - `am project unregister --delete-files` deleted files of the current folder when the project had such a path. It now
   refuses.
+- `am project validate` only checked the files at the top of each asset folder, so a valid project could fail to build.
+  It now checks and counts the files of all the subfolders, as `am project build` does. The options such as
+  `--sounds-only` do too.
 
 ### Requirements
 
