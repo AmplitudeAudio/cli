@@ -215,9 +215,9 @@ impl Attenuation {
     }
 
     /// When air absorption is enabled (the schema default) the SDK reads
-    /// `coefficients[0..3]` without a null or size check.
+    /// `coefficients[0..3]` without a null or size check. It does not read them otherwise.
     fn validate_air_absorption(&self) -> Result<(), ValidationError> {
-        let Some(air) = &self.air_absorption else {
+        let Some(air) = self.air_absorption.as_ref().filter(|air| air.enabled) else {
             return Ok(());
         };
         match &air.coefficients {
@@ -234,7 +234,7 @@ impl Attenuation {
                 "Invalid air absorption coefficients",
                 "Coefficients must be finite and not negative",
             )),
-            None if air.enabled => Err(field_error(
+            None => Err(field_error(
                 "air_absorption",
                 "Air absorption is enabled without coefficients",
                 "The SDK reads the 3 coefficients unconditionally when air absorption is enabled",

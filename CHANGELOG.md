@@ -29,6 +29,8 @@ version that ships it. Each version uses the sections it needs among `Added`, `C
 
 ### Fixed
 
+- `am project validate` refused an attenuation without coefficients for its air absorption, even with the air absorption
+  disabled.
 - The weights of the sounds of a random collection were lost when compiling, so all its sounds had the same chance to
   play. Compile your collections again with `am project build --clean`.
 - An interrupted `am project build` could leave an incomplete asset, which the next build took for an up-to-date one.
