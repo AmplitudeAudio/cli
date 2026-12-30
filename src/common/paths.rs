@@ -15,7 +15,7 @@
 //! The paths that `am` stores and prints.
 
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, MAIN_SEPARATOR, Path, PathBuf};
 
 /// The path with its `.` and `..` worked out, without looking at the disk.
 pub fn without_dots(path: &Path) -> PathBuf {
@@ -43,4 +43,14 @@ pub fn full_path(folder: &Path) -> io::Result<PathBuf> {
     } else {
         typed.canonicalize()
     }
+}
+
+/// The name of a file in messages: its path from the root of the project, with `/` on every system.
+///
+/// Amplitude Studio finds the file with it.
+pub fn path_in_project(project_root: &Path, file: &Path) -> String {
+    let path = file.strip_prefix(project_root).unwrap_or(file);
+    without_dots(path)
+        .to_string_lossy()
+        .replace(MAIN_SEPARATOR, "/")
 }

@@ -61,6 +61,8 @@ version that ships it. Each version uses the sections it needs among `Added`, `C
 - `am project validate` only checked the files at the top of each asset folder, so a valid project could fail to build.
   It now checks and counts the files of all the subfolders, as `am project build` does. The options such as
   `--sounds-only` do too.
+- The paths in the output of `am project validate` started with `sources/` even when `sources_dir` is another folder. They
+  are now the real paths from the root of the project.
 
 ### Requirements
 

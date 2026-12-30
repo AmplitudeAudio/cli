@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use crate::assets::{AssetType, ProjectValidator};
 use crate::common::amignore::AmIgnore;
+use crate::common::paths::path_in_project;
 use crate::common::utils::config_write_dir;
 use crate::forms::fader::fader_warnings;
 use crate::forms::references::RefTarget;
@@ -75,13 +76,6 @@ pub(super) struct RootFileReport {
     pub(super) engine_configs: usize,
 }
 
-fn relative(project_root: &Path, path: &Path) -> String {
-    path.strip_prefix(project_root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .to_string()
-}
-
 fn finding(
     project_root: &Path,
     path: &Path,
@@ -89,7 +83,7 @@ fn finding(
     error: &ValidationError,
 ) -> RootFileFinding {
     RootFileFinding {
-        file: relative(project_root, path),
+        file: path_in_project(project_root, path),
         kind,
         error: error.what().to_string(),
         why: error.why().to_string(),
@@ -105,7 +99,7 @@ fn unreadable(
     problem: &str,
 ) -> RootFileFinding {
     RootFileFinding {
-        file: relative(project_root, dir),
+        file: path_in_project(project_root, dir),
         kind,
         error: problem.to_string(),
         why: "The file could not be read or is not valid JSON".to_string(),
@@ -171,7 +165,7 @@ fn check_config_references(
     for config in configs.files {
         for e in reference_problems(&config.value, &pipelines, &bus_files) {
             report.findings.push(RootFileFinding {
-                file: relative(project_root, &config.path),
+                file: path_in_project(project_root, &config.path),
                 kind: RootFileKind::EngineConfig,
                 error: e.what,
                 why: e.why,
@@ -216,7 +210,7 @@ fn check_files(
             RootFileKind::EngineConfig => report.engine_configs += 1,
         }
         for warning in fader_warnings(&value) {
-            let file = relative(project_root, &path);
+            let file = path_in_project(project_root, &path);
             report.warnings.push(format!("{file}: {warning}"));
         }
         if let Err(error) = rules(&value) {

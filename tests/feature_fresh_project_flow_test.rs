@@ -1225,3 +1225,58 @@ async fn test_validate_and_build_agree_on_references_between_folders() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, "sources/events/hero/walk.json");
 }
+
+/// Amplitude Studio finds the file of an error with this path.
+#[tokio::test]
+async fn test_validate_names_the_files_from_the_root_of_the_project() {
+    for (sources_dir, prefix) in [
+        ("sources", "sources/"),
+        ("", ""),
+        (".", ""),
+        ("audio/src", "audio/src/"),
+        ("./audio/../src/", "src/"),
+        ("sources/audio", "sources/audio/"),
+        ("../shared", "../shared/"),
+    ] {
+        let flow = fresh_project().await;
+        edit_amproject(&flow.project(), "sources_dir", sources_dir);
+        std::fs::create_dir_all(flow.project().join("audio")).unwrap();
+        let sources = flow.project().join(sources_dir);
+        for (file, content) in [
+            ("sounds/broken.json", "{}"),
+            ("sounds/feet/broken.json", "{}"),
+            ("pc.buses.json", "{}"),
+            ("rtpc/plugin.json", r#"{"fader": "Bounce"}"#),
+        ] {
+            let path = sources.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+
+        let (result, output) = flow.am(&["project", "validate"]).await;
+        assert!(result.is_err(), "{sources_dir}");
+        let mut files = names(&output, "errors", "file");
+        files.sort();
+        files.dedup();
+        let expected = [
+            "pc.buses.json",
+            "rtpc/plugin.json",
+            "sounds/broken.json",
+            "sounds/feet/broken.json",
+        ]
+        .map(|file| format!("{prefix}{file}"));
+        assert_eq!(files, expected, "{sources_dir}");
+
+        let report = output.last_success().unwrap();
+        let warning = report["warnings"][0].as_str().unwrap();
+        let start = format!("{prefix}rtpc/plugin.json: ");
+        assert!(warning.starts_with(&start), "{sources_dir}: {warning}");
+
+        // The build says it with the same names.
+        let (_, output) = flow.am(&["project", "build"]).await;
+        let mut files = names(&output, "validation_errors", "file");
+        files.sort();
+        files.dedup();
+        assert_eq!(files, expected[1..], "{sources_dir}");
+    }
+}

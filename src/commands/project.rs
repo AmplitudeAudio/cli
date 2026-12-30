@@ -33,7 +33,7 @@ use crate::{
     common::{
         amignore::AmIgnore,
         errors::{CliError, codes, project_already_exists, project_not_initialized},
-        paths::{full_path, without_dots},
+        paths::{full_path, path_in_project, without_dots},
         utils::{count_assets_by_type, read_amproject_file, validate_project_name},
     },
     config::sdk::discover_sdk,
@@ -1125,11 +1125,7 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
         let mut type_count: usize = 0;
 
         for path in list.files {
-            let relative_path = format!(
-                "sources/{}/{}",
-                asset_type.directory_name(),
-                path.strip_prefix(&dir).unwrap_or(&path).display()
-            );
+            let relative_path = path_in_project(&current_dir, &path);
 
             output.progress(&format!("  Validating {}...", relative_path));
 
@@ -1456,11 +1452,7 @@ async fn handle_build_project_command(
         }
 
         for path in list.files {
-            let relative_path = path
-                .strip_prefix(&current_dir)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .to_string();
+            let relative_path = path_in_project(&current_dir, &path);
 
             if let Ok(content) = fs::read_to_string(&path) {
                 for warning in file_fader_warnings(&content, &relative_path) {
