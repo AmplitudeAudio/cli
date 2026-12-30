@@ -20,13 +20,12 @@
 use anyhow::Result;
 use inquire::validator::Validation;
 
-use crate::assets::extensions::{
-    COLLECTION_PLAY_MODE_NAMES, FADER_ALGORITHM_NAMES, SOUND_SCHEDULER_MODE_NAMES,
-};
+use crate::assets::extensions::{COLLECTION_PLAY_MODE_NAMES, SOUND_SCHEDULER_MODE_NAMES};
 use crate::assets::generated::{
     CollectionPlayMode, SequenceSoundSchedulerEndBehavior, SoundSchedulerConfig, SoundSchedulerMode,
 };
 use crate::assets::{AssetType, Collection, ProjectValidator};
+use crate::forms::fader::{prompt_fader, prompt_fader_change};
 use crate::forms::pick::pick_reference;
 use crate::forms::references::rule_for;
 use crate::input::{Input, select_index};
@@ -36,9 +35,8 @@ use crate::services::sound::{DEFAULT_GAIN, DEFAULT_PRIORITY};
 use super::collection_entry_prompts::{prompt_entry_edits, prompt_new_entries};
 use super::sound_prompts::{
     ACCEPT_DEFAULTS_PROMPT, DEFAULT_FADER, DEFAULT_PITCH, SCOPE_LABELS, SCOPES,
-    SPATIALIZATION_LABELS, SPATIALIZATIONS, ask_bool, ask_choice, ask_choice_or_unset,
-    ask_reference, ask_rtpc, ask_tags, pick_optional, prompt_checked_rtpc, prompt_optional_rtpc,
-    to_labels,
+    SPATIALIZATION_LABELS, SPATIALIZATIONS, ask_bool, ask_choice, ask_reference, ask_rtpc,
+    ask_tags, pick_optional, prompt_checked_rtpc, prompt_optional_rtpc, to_labels,
 };
 
 const PLAY_MODES: [CollectionPlayMode; 2] =
@@ -154,12 +152,8 @@ pub fn complete_create_patch(
     };
     let fader = match &patch.fader {
         Some(fader) => fader.clone(),
-        None => {
-            // Linear first so accepting the first option matches the non-interactive default.
-            let mut names = to_labels(FADER_ALGORITHM_NAMES);
-            names.sort_by_key(|name| name != DEFAULT_FADER);
-            names[select_index(input, "Fader", &names)?].clone()
-        }
+        // The first option is the non-interactive default.
+        None => prompt_fader(input, "Fader", DEFAULT_FADER)?,
     };
     let play_mode = match patch.play_mode {
         Some(mode) => mode,
@@ -340,12 +334,7 @@ pub fn prompt_update_patch(
     patch.scope =
         ask_choice(input, "Scope", &to_labels(&SCOPE_LABELS), current_scope)?.map(|i| SCOPES[i]);
 
-    let faders = to_labels(FADER_ALGORITHM_NAMES);
-    let current_fader = faders
-        .iter()
-        .position(|f| Some(f.as_str()) == collection.fader.as_deref());
-    patch.fader =
-        ask_choice_or_unset(input, "Fader", &faders, current_fader)?.map(|i| faders[i].clone());
+    patch.fader = prompt_fader_change(input, "Fader", collection.fader.as_deref(), DEFAULT_FADER)?;
 
     let current_play = PLAY_MODES
         .iter()

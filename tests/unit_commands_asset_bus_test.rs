@@ -322,18 +322,18 @@ async fn test_generated_id_avoids_ids_of_other_buses_and_assets() {
 }
 
 #[tokio::test]
-async fn test_unknown_parent_fader_and_bad_duck_leave_the_file_untouched() {
+async fn test_unknown_parent_empty_fader_and_bad_duck_leave_the_file_untouched() {
     let fx = fixture("bus_bad_args");
     let before = bytes(&fx, "main");
     for args in [
         vec!["create", "sfx", "--parent", "ghost"],
-        vec!["create", "sfx", "--fader", "Bouncy"],
+        vec!["create", "sfx", "--fader", " "],
         vec!["create", "sfx", "--gain", "-1"],
         vec!["create", "sfx", "--duck", "ghost:0.5:1:1"],
         vec!["create", "sfx", "--duck", "master:0.5"],
         vec!["create", "sfx", "--duck", "master:x:1:1"],
         vec!["create", "sfx", "--duck", "master:0.5:-1:1"],
-        vec!["create", "sfx", "--duck", "master:0.5:1:1:Nope"],
+        vec!["create", "sfx", "--duck", "master:0.5:1:1: "],
         vec!["create", "bad:name"],
     ] {
         let (result, _out) = run(&fx, &args).await;

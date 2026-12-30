@@ -173,11 +173,11 @@ fn test_enabled_fade_without_fader_is_rejected() {
 }
 
 #[test]
-fn test_unknown_fader_and_negative_duration_are_rejected() {
+fn test_empty_fader_and_negative_duration_are_rejected() {
     let fx = AssetTestFixture::new("rtpc_fade_bad").unwrap();
     let ctx = context(&fx);
     assert!(
-        rtpc_with_fade(settings(true, Some((1.0, Some("Bouncy")))))
+        rtpc_with_fade(settings(true, Some((1.0, Some("")))))
             .validate_rules(&ctx)
             .is_err()
     );

@@ -231,6 +231,7 @@ fn create_rtpc(name: &str, args: &RtpcArgs, input: &dyn Input, output: &dyn Outp
     let json_content =
         serde_json::to_string_pretty(&rtpc).context("Failed to serialize RTPC to JSON")?;
     atomic_write(&file_path, json_content.as_bytes())?;
+    super::warn_unknown_faders(&serde_json::to_value(&rtpc)?, output);
 
     match output.mode() {
         OutputMode::Json => output.success(
@@ -392,6 +393,7 @@ fn update_rtpc(name: &str, args: &RtpcArgs, input: &dyn Input, output: &dyn Outp
     let json_content =
         serde_json::to_string_pretty(&merged).context("Failed to serialize RTPC to JSON")?;
     atomic_write(&file_path, json_content.as_bytes())?;
+    super::warn_unknown_faders(&merged, output);
 
     match output.mode() {
         OutputMode::Json => output.success(

@@ -52,7 +52,8 @@ pub struct CollectionExtraArgs {
     #[arg(long)]
     pub scope: Option<String>,
 
-    /// Fader algorithm: Constant, Ease, EaseIn, EaseInOut, EaseOut, Linear, SCurveSmooth, SCurveSharp
+    /// Fader algorithm: Constant, Ease, EaseIn, EaseInOut, EaseOut, Exponential, Linear, SCurveSmooth, SCurveSharp,
+    /// or the name of a fader of a plugin
     #[arg(long)]
     pub fader: Option<String>,
 

@@ -325,6 +325,7 @@ async fn create_collection(
         .context("Failed to serialize collection to JSON")?;
     fs::create_dir_all(&collections_dir)?;
     atomic_write(&collection_file_path, json_content.as_bytes())?;
+    super::warn_unknown_faders(&serde_json::to_value(&collection)?, output);
 
     // Step 8: Output success
     let warnings = bus_warnings(validator, Some(collection.bus), output);
@@ -453,6 +454,7 @@ async fn update_collection(
     let json_content =
         serde_json::to_string_pretty(&merged).context("Failed to serialize collection to JSON")?;
     atomic_write(&collection_file_path, json_content.as_bytes())?;
+    super::warn_unknown_faders(&merged, output);
 
     // Step 7: Output success
     let warnings = bus_warnings(validator, patch.bus, output);

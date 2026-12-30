@@ -31,7 +31,6 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 
 use crate::assets::ValidationError;
-use crate::assets::extensions::FADER_ALGORITHM_NAMES;
 use crate::common::amignore::AmIgnore;
 use crate::common::errors::{CliError, codes};
 use crate::common::utils::{config_write_dir, project_config_dirs};
@@ -206,23 +205,11 @@ fn label(bus: &Value, index: usize) -> String {
     }
 }
 
-/// A bus `fader` is dereferenced by the SDK but only looked up by name
-/// (`Fader::Find`), so any non-empty name is accepted; duck faders must be
-/// registered because the SDK fails to load otherwise.
-fn check_fader(
-    owner: &str,
-    field: &str,
-    value: Option<&Value>,
-    registered_only: bool,
-) -> Result<(), ValidationError> {
+/// The SDK reads the name of every fader without a null check. Plugins register faders too, so any
+/// name can be right.
+fn check_fader(owner: &str, field: &str, value: Option<&Value>) -> Result<(), ValidationError> {
     match value.and_then(Value::as_str) {
-        Some(f) if !f.is_empty() && (!registered_only || FADER_ALGORITHM_NAMES.contains(&f)) => {
-            Ok(())
-        }
-        Some(f) if !f.is_empty() => Err(violation(format!(
-            "{owner}: unknown {field} '{f}' (one of: {})",
-            FADER_ALGORITHM_NAMES.join(", ")
-        ))),
+        Some(f) if !f.trim().is_empty() => Ok(()),
         _ => Err(violation(format!(
             "{owner}: {field} is missing or empty (the SDK reads it without a null check)"
         ))),
@@ -260,7 +247,7 @@ fn check_bus_fields(bus: &Value, index: usize) -> Result<(), ValidationError> {
     if let Some(gain) = bus.get("gain") {
         check_non_negative(&who, "gain", gain)?;
     }
-    check_fader(&who, "fader", bus.get("fader"), false)?;
+    check_fader(&who, "fader", bus.get("fader"))?;
     if let Some(children) = bus.get("child_buses")
         && children
             .as_array()
@@ -303,7 +290,7 @@ fn check_duck(
         if let Some(duration) = fade.get("duration") {
             check_non_negative(&owner, "duration", duration)?;
         }
-        check_fader(&owner, "fader", fade.get("fader"), true)?;
+        check_fader(&owner, "fader", fade.get("fader"))?;
     }
     Ok(())
 }

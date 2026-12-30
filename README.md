@@ -111,6 +111,7 @@ am asset attenuation delete room
   `build/` folder.
 - A `.amignore` file at the root of the project lists the files that are not part of it, in the format of a
   `.gitignore`. `validate` and `build` skip them.
+- A fader can be one of a plugin: `am` accepts any name, and warns when the SDK does not have a fader with that name.
 
 ## Use it in scripts and CI
 

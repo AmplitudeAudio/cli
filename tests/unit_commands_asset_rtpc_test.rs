@@ -255,10 +255,10 @@ async fn test_default_outside_range_is_rejected() {
 }
 
 #[tokio::test]
-async fn test_unknown_fader_is_rejected_naming_the_flag() {
+async fn test_empty_fader_is_rejected_naming_the_flag() {
     let fx = AssetTestFixture::new("rtpc_bad_fader").unwrap();
     let mut args = create_args();
-    args.extend(["--fade-attack-fader", "Bouncy"]);
+    args.extend(["--fade-attack-fader", ""]);
     let (result, _out) = run(&fx, &args).await;
     let err = result.unwrap_err();
     assert!(

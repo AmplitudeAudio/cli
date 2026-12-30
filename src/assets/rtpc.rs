@@ -213,10 +213,14 @@ fn validate_transition(
         .with_suggestion(format!("Set the {label} duration to a value >= 0")));
     }
     match transition.fader.as_deref() {
-        Some(name) if FADER_ALGORITHM_NAMES.contains(&name) => Ok(()),
-        Some(name) => Err(fade_error(
-            format!("Unknown fader '{name}' in {label}"),
-            format!("Valid faders: {}", FADER_ALGORITHM_NAMES.join(", ")),
+        // Plugins register faders too, so any name can be right.
+        Some(name) if !name.trim().is_empty() => Ok(()),
+        Some(_) => Err(fade_error(
+            format!("Empty fader name in {label}"),
+            format!(
+                "Use one of: {}, or a fader of a plugin",
+                FADER_ALGORITHM_NAMES.join(", ")
+            ),
         )),
         None if enabled => Err(fade_error(
             format!("{label} has no fader"),

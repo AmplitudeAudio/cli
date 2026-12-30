@@ -465,6 +465,48 @@ async fn test_validate_refuses_a_reference_to_an_ignored_file() {
     assert!(result.is_err());
 }
 
+/// The plugins of a game register faders that this tool cannot see.
+#[tokio::test]
+async fn test_a_fader_of_a_plugin_is_a_warning_and_not_an_error() {
+    let flow = fresh_project().await;
+    std::fs::write(flow.project().join("data/step.wav"), b"step").unwrap();
+    for args in [
+        "asset sound create step --file step.wav --bus master --fader Bounce",
+        "asset sound create calm --file step.wav --bus master --fader exponential",
+        "asset collection create steps --bus master --fader Bounce",
+        "asset bus create sfx --fader Bounce --duck master:0.5:1:1:Bounce",
+        "asset rtpc create speed --min-value 0 --max-value 1 --default-value 0 --fade-settings-enabled true --fade-attack-fader Bounce",
+    ] {
+        let args: Vec<&str> = args.split(' ').collect();
+        flow.ok(&args).await;
+    }
+    let fader = |file: &str| read_json(&flow.sources().join(file))["fader"].clone();
+    assert_eq!(fader("sounds/step.json"), "Bounce");
+    assert_eq!(fader("sounds/calm.json"), "Exponential");
+
+    let output = flow.ok(&["project", "validate"]).await;
+    let mut warned: Vec<String> = output.last_success().unwrap()["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w.as_str()?.split_once(": 'Bounce' is not a fader"))
+        .map(|(file, _)| file.to_string())
+        .collect();
+    warned.sort();
+    assert_eq!(
+        warned,
+        [
+            "sources/collections/steps.json",
+            "sources/pc.buses.json",
+            "sources/rtpc/speed.json",
+            "sources/sounds/step.json",
+        ]
+    );
+    flow.ok(&["project", "build"]).await;
+    let built = flow.project().join("build/sounds/step.amsound");
+    assert!(built.exists());
+}
+
 /// A project of the default template, turned into a template named `studio`.
 async fn flow_with_custom_template() -> (Flow, PathBuf) {
     let flow = fresh_project().await;

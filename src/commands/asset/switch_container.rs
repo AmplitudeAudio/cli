@@ -345,6 +345,7 @@ async fn create_switch_container(
         .context("Failed to serialize switch container to JSON")?;
     fs::create_dir_all(&containers_dir)?;
     atomic_write(&container_file_path, json_content.as_bytes())?;
+    super::warn_unknown_faders(&serde_json::to_value(&container)?, output);
 
     // Step 8: Output success
     let warnings = bus_warnings(validator, Some(container.bus), output);
@@ -498,6 +499,7 @@ async fn update_switch_container(
     let json_content = serde_json::to_string_pretty(&merged)
         .context("Failed to serialize switch container to JSON")?;
     atomic_write(&container_file_path, json_content.as_bytes())?;
+    super::warn_unknown_faders(&merged, output);
 
     // Step 7: Output success
     let warnings = bus_warnings(validator, patch.bus, output);

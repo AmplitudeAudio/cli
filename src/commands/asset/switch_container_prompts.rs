@@ -19,9 +19,9 @@
 
 use anyhow::Result;
 
-use crate::assets::extensions::FADER_ALGORITHM_NAMES;
 use crate::assets::generated::SwitchContainerUpdateBehavior;
 use crate::assets::{AssetType, ProjectValidator, SwitchContainer};
+use crate::forms::fader::{prompt_fader, prompt_fader_change};
 use crate::forms::pick::pick_reference;
 use crate::forms::references::rule_for;
 use crate::input::{Input, select_index};
@@ -103,12 +103,8 @@ pub fn complete_create_patch(
     };
     let fader = match &patch.fader {
         Some(fader) => fader.clone(),
-        None => {
-            // Linear first so accepting the first option matches the non-interactive default.
-            let mut names = to_labels(FADER_ALGORITHM_NAMES);
-            names.sort_by_key(|name| name != DEFAULT_FADER);
-            names[select_index(input, "Fader", &names)?].clone()
-        }
+        // The first option is the non-interactive default.
+        None => prompt_fader(input, "Fader", DEFAULT_FADER)?,
     };
     let update_behavior = match patch.update_behavior {
         Some(behavior) => behavior,
@@ -221,12 +217,7 @@ pub fn prompt_update_patch(
     patch.scope =
         ask_choice(input, "Scope", &to_labels(&SCOPE_LABELS), current_scope)?.map(|i| SCOPES[i]);
 
-    let faders = to_labels(FADER_ALGORITHM_NAMES);
-    let current_fader = faders
-        .iter()
-        .position(|f| Some(f.as_str()) == container.fader.as_deref());
-    patch.fader =
-        ask_choice_or_unset(input, "Fader", &faders, current_fader)?.map(|i| faders[i].clone());
+    patch.fader = prompt_fader_change(input, "Fader", container.fader.as_deref(), DEFAULT_FADER)?;
 
     let current_behavior = UPDATE_BEHAVIORS
         .iter()

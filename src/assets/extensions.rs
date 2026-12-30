@@ -45,6 +45,8 @@ pub enum FaderAlgorithm {
     EaseInOut,
     /// Ease-out fader.
     EaseOut,
+    /// Exponential fader.
+    Exponential,
     /// Linear fader (default).
     #[default]
     Linear,
@@ -62,6 +64,7 @@ impl std::fmt::Display for FaderAlgorithm {
             Self::EaseIn => write!(f, "EaseIn"),
             Self::EaseInOut => write!(f, "EaseInOut"),
             Self::EaseOut => write!(f, "EaseOut"),
+            Self::Exponential => write!(f, "Exponential"),
             Self::Linear => write!(f, "Linear"),
             Self::SCurveSmooth => write!(f, "SCurveSmooth"),
             Self::SCurveSharp => write!(f, "SCurveSharp"),
@@ -69,13 +72,17 @@ impl std::fmt::Display for FaderAlgorithm {
     }
 }
 
-/// All valid fader algorithm names, for use in error messages.
+/// Names of the faders `Engine::RegisterDefaultExtensions` registers.
+///
+/// Plugins register more of them (`Fader::Register`), so a name outside this list is a warning, not
+/// an error: see [`crate::forms::fader`].
 pub const FADER_ALGORITHM_NAMES: &[&str] = &[
     "Constant",
     "Ease",
     "EaseIn",
     "EaseInOut",
     "EaseOut",
+    "Exponential",
     "Linear",
     "SCurveSmooth",
     "SCurveSharp",
@@ -113,6 +120,7 @@ impl FaderAlgorithm {
             "EaseIn" => Ok(Self::EaseIn),
             "EaseInOut" => Ok(Self::EaseInOut),
             "EaseOut" => Ok(Self::EaseOut),
+            "Exponential" => Ok(Self::Exponential),
             "Linear" => Ok(Self::Linear),
             "SCurveSmooth" => Ok(Self::SCurveSmooth),
             "SCurveSharp" => Ok(Self::SCurveSharp),
@@ -322,6 +330,27 @@ mod tests {
             let json = serde_json::to_string(&variant).unwrap();
             let parsed: FaderAlgorithm = serde_json::from_str(&json).unwrap();
             assert_eq!(parsed, variant);
+        }
+    }
+
+    /// The faders `Engine::RegisterDefaultExtensions` registers.
+    #[test]
+    fn test_fader_algorithms_are_the_ones_of_the_engine() {
+        let engine = [
+            "Constant",
+            "Ease",
+            "EaseIn",
+            "EaseInOut",
+            "EaseOut",
+            "Exponential",
+            "Linear",
+            "SCurveSmooth",
+            "SCurveSharp",
+        ];
+        assert_eq!(FADER_ALGORITHM_NAMES, engine);
+        for name in engine {
+            let fader = FaderAlgorithm::from_str(name).unwrap();
+            assert_eq!(fader.to_string(), name);
         }
     }
 

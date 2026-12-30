@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use crate::assets::{AssetType, ProjectValidator};
 use crate::common::amignore::AmIgnore;
 use crate::common::utils::config_write_dir;
+use crate::forms::fader::fader_warnings;
 use crate::forms::references::RefTarget;
 use crate::services::engine_config::reference_problems;
 
@@ -69,6 +70,7 @@ pub(super) struct RootFileFinding {
 #[derive(Debug, Default)]
 pub(super) struct RootFileReport {
     pub(super) findings: Vec<RootFileFinding>,
+    pub(super) warnings: Vec<String>,
     pub(super) bus_files: usize,
     pub(super) engine_configs: usize,
 }
@@ -212,6 +214,10 @@ fn check_files(
         match kind {
             RootFileKind::Buses => report.bus_files += 1,
             RootFileKind::EngineConfig => report.engine_configs += 1,
+        }
+        for warning in fader_warnings(&value) {
+            let file = relative(project_root, &path);
+            report.warnings.push(format!("{file}: {warning}"));
         }
         if let Err(error) = rules(&value) {
             report

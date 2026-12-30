@@ -23,6 +23,7 @@ use inquire::validator::Validation;
 use crate::assets::extensions::FADER_ALGORITHM_NAMES;
 use crate::assets::generated::{CurveDefinition, CurvePartDefinition, CurvePointDefinition};
 use crate::common::errors::{CliError, codes::ERR_VALIDATION_FIELD};
+use crate::forms::fader::{prompt_fader, resolve_fader};
 use crate::input::Input;
 
 const PART_FORMAT: &str = "start_x,start_y,end_x,end_y,fader";
@@ -45,20 +46,16 @@ fn parse_number(text: &str, name: &str, whole: &str) -> Result<f64> {
 }
 
 fn parse_fader(text: &str) -> Result<String> {
-    FADER_ALGORITHM_NAMES
-        .iter()
-        .find(|n| n.eq_ignore_ascii_case(text.trim()))
-        .map(|n| n.to_string())
-        .ok_or_else(|| {
-            invalid(
-                format!("Unknown fader '{}'", text.trim()),
-                format!(
-                    "fader must be one of: {} (expected format: {PART_FORMAT})",
-                    FADER_ALGORITHM_NAMES.join(", ")
-                ),
-            )
-            .into()
-        })
+    resolve_fader(text).ok_or_else(|| {
+        invalid(
+            "A curve part has no fader".to_string(),
+            format!(
+                "The fader name is empty (expected format: {PART_FORMAT}). Use one of: {}, or a fader of a plugin",
+                FADER_ALGORITHM_NAMES.join(", ")
+            ),
+        )
+        .into()
+    })
 }
 
 fn build_part(sx: f64, sy: f64, ex: f64, ey: f64, fader: String) -> Result<CurvePartDefinition> {
@@ -129,19 +126,12 @@ pub fn validate_curve(curve: &CurveDefinition) -> Result<()> {
             )
             .into());
         }
-        let valid = part
-            .fader
-            .as_deref()
-            .is_some_and(|f| FADER_ALGORITHM_NAMES.contains(&f));
-        if !valid {
-            let found = part
-                .fader
-                .as_deref()
-                .map_or("missing".to_string(), |f| format!("'{f}'"));
+        // Plugins register faders too, so any name can be right.
+        if part.fader.as_deref().is_none_or(|f| f.trim().is_empty()) {
             return Err(invalid(
                 format!("Invalid fader on curve part {number}"),
                 format!(
-                    "part {number} has a {found} fader; it must be one of: {}",
+                    "part {number} has a missing fader; use one of: {}, or a fader of a plugin",
                     FADER_ALGORITHM_NAMES.join(", ")
                 ),
             )
@@ -214,12 +204,12 @@ fn prompt_part(input: &dyn Input, number: usize) -> Result<CurvePartDefinition> 
     let start_y = ask_number(input, &format!("Part {number}: start y"))?;
     let end_x = ask_number(input, &format!("Part {number}: end x"))?;
     let end_y = ask_number(input, &format!("Part {number}: end y"))?;
-    let faders: Vec<String> = FADER_ALGORITHM_NAMES
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let fader = input.select(&format!("Part {number}: fader"), &faders)?;
-    build_part(start_x, start_y, end_x, end_y, parse_fader(&fader)?)
+    let fader = prompt_fader(
+        input,
+        &format!("Part {number}: fader"),
+        FADER_ALGORITHM_NAMES[0],
+    )?;
+    build_part(start_x, start_y, end_x, end_y, fader)
 }
 
 /// Interactive part-by-part curve entry; loops on "add another part?".

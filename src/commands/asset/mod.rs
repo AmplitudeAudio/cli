@@ -115,6 +115,13 @@ pub(crate) fn find_json_files_recursive(dir: &std::path::Path) -> Result<Vec<std
     Ok(files)
 }
 
+/// Warns about the faders of a written asset that only a plugin can register.
+fn warn_unknown_faders(asset: &serde_json::Value, output: &dyn Output) {
+    for warning in crate::forms::fader::fader_warnings(asset) {
+        output.warning(&warning);
+    }
+}
+
 /// Parse spatialization mode from string.
 ///
 /// Shared utility used by multiple asset command modules (sound, collection, etc.).

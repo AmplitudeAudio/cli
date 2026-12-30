@@ -20,10 +20,10 @@
 use anyhow::Result;
 use inquire::validator::Validation;
 
-use crate::assets::extensions::FADER_ALGORITHM_NAMES;
 use crate::assets::generated::{Scope, Spatialization};
 use crate::assets::{AssetType, ProjectValidator, RtpcCompatibleValue, Sound};
 use crate::common::errors::{CliError, codes};
+use crate::forms::fader::{prompt_fader, prompt_fader_change};
 use crate::forms::pick::{NONE_LABEL, pick_reference, target_label};
 use crate::forms::references::rule_for;
 use crate::forms::rtpc_value::prompt_rtpc_value;
@@ -214,12 +214,8 @@ pub fn complete_create_patch(
     };
     let fader = match &patch.fader {
         Some(fader) => fader.clone(),
-        None => {
-            // Linear first so accepting the first option matches the non-interactive default.
-            let mut names = to_labels(FADER_ALGORITHM_NAMES);
-            names.sort_by_key(|name| name != DEFAULT_FADER);
-            names[select_index(input, "Fader", &names)?].clone()
-        }
+        // The first option is the non-interactive default.
+        None => prompt_fader(input, "Fader", DEFAULT_FADER)?,
     };
     let gain = match &patch.gain {
         Some(v) => v.clone(),
@@ -479,12 +475,7 @@ pub fn prompt_update_patch(
     let scope =
         ask_choice(input, "Scope", &to_labels(&SCOPE_LABELS), current_scope)?.map(|i| SCOPES[i]);
 
-    let faders = to_labels(FADER_ALGORITHM_NAMES);
-    let current_fader = faders
-        .iter()
-        .position(|f| Some(f.as_str()) == sound.fader.as_deref());
-    let fader =
-        ask_choice_or_unset(input, "Fader", &faders, current_fader)?.map(|i| faders[i].clone());
+    let fader = prompt_fader_change(input, "Fader", sound.fader.as_deref(), DEFAULT_FADER)?;
 
     let gain = ask_rtpc(
         input,

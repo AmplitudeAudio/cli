@@ -22,6 +22,7 @@ use crate::assets::extensions::FADER_ALGORITHM_NAMES;
 use crate::assets::generated::Scope;
 use crate::assets::{AssetType, ProjectValidator};
 use crate::common::errors::{CliError, codes};
+use crate::forms::fader::resolve_fader;
 use crate::forms::pick::{create_command, target_label};
 use crate::forms::references::{RefRule, RefTarget, rule_for};
 use crate::forms::rtpc_value::rtpc_value_from_flags;
@@ -49,7 +50,8 @@ pub struct SoundExtraArgs {
     #[arg(long)]
     pub scope: Option<String>,
 
-    /// Fader algorithm: Constant, Ease, EaseIn, EaseInOut, EaseOut, Linear, SCurveSmooth, SCurveSharp
+    /// Fader algorithm: Constant, Ease, EaseIn, EaseInOut, EaseOut, Exponential, Linear, SCurveSmooth, SCurveSharp,
+    /// or the name of a fader of a plugin
     #[arg(long)]
     pub fader: Option<String>,
 
@@ -130,21 +132,20 @@ pub fn parse_scope(value: &str) -> Result<Scope> {
     }
 }
 
-/// Parses `--fader` (case-insensitive) into the canonical algorithm name.
+/// Parses `--fader`: a fader of the SDK (case-insensitive), or the exact name of one of a plugin.
 pub fn parse_fader(value: &str) -> Result<String> {
-    FADER_ALGORITHM_NAMES
-        .iter()
-        .find(|name| name.eq_ignore_ascii_case(value))
-        .map(|name| name.to_string())
-        .ok_or_else(|| {
-            CliError::new(
-                codes::ERR_VALIDATION_FIELD,
-                format!("Unknown fader algorithm: '{value}'"),
-                format!("Fader must be one of: {}", FADER_ALGORITHM_NAMES.join(", ")),
-            )
-            .with_suggestion("Use --fader with one of the listed names")
-            .into()
-        })
+    resolve_fader(value).ok_or_else(|| {
+        CliError::new(
+            codes::ERR_VALIDATION_FIELD,
+            "The fader name is empty",
+            "A fader is found by its name",
+        )
+        .with_suggestion(format!(
+            "Use one of: {}, or a fader of a plugin",
+            FADER_ALGORITHM_NAMES.join(", ")
+        ))
+        .into()
+    })
 }
 
 /// Parses `--tags`: `none` alone means no tags, and repeated tags are kept once.

@@ -369,7 +369,7 @@ async fn test_create_numeric_zero_bus_is_rejected() {
 }
 
 #[tokio::test]
-async fn test_create_rejects_unknown_scope_and_fader_with_choices() {
+async fn test_create_rejects_unknown_scope_with_choices_and_empty_fader() {
     let fx = fixture("create_bad_enum");
     let (scope, _) = run(
         &fx,
@@ -385,13 +385,13 @@ async fn test_create_rejects_unknown_scope_and_fader_with_choices() {
     let (fader, _) = run(
         &fx,
         &[
-            "create", "a", "--file", "a.wav", "--bus", "sfx", "--fader", "zigzag",
+            "create", "a", "--file", "a.wav", "--bus", "sfx", "--fader", "",
         ],
         &NonInteractiveInput,
     )
     .await;
     let text = format!("{:#}", fader.unwrap_err());
-    assert!(text.contains("SCurveSmooth"), "{text}");
+    assert!(text.contains("fader name is empty"), "{text}");
 }
 
 #[tokio::test]

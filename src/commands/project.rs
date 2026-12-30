@@ -41,6 +41,7 @@ use crate::{
         db_set_project_favorite,
         entities::{ProjectConfiguration, Template},
     },
+    forms::fader::fader_warnings,
     input::Input,
     presentation::{Output, OutputMode},
     schema::loader::load_schemas,
@@ -1186,6 +1187,7 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
             let validation_errors =
                 validate_asset_file(*asset_type, &content, &relative_path, &context);
             errors.extend(validation_errors);
+            warnings.extend(file_fader_warnings(&content, &relative_path));
         }
 
         asset_summary.insert(asset_type.directory_name().to_string(), type_count);
@@ -1207,6 +1209,7 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
         asset_summary.insert("engine_configs".to_string(), root_report.engine_configs);
         total_validated += root_report.engine_configs;
     }
+    warnings.extend(root_report.warnings);
     errors.extend(root_report.findings.into_iter().map(root_finding_to_result));
 
     // Output results
@@ -1311,6 +1314,15 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
     }
 
     Ok(())
+}
+
+/// The warnings about the faders of a file that only a plugin can register.
+fn file_fader_warnings(content: &str, file: &str) -> Vec<String> {
+    let asset = serde_json::from_str(content).unwrap_or_default();
+    fader_warnings(&asset)
+        .into_iter()
+        .map(|warning| format!("{file}: {warning}"))
+        .collect()
 }
 
 /// Validate a single asset file by deserializing and running type rules.
@@ -1482,6 +1494,9 @@ async fn handle_build_project_command(
                 .to_string();
 
             if let Ok(content) = fs::read_to_string(&path) {
+                for warning in file_fader_warnings(&content, &relative_path) {
+                    output.warning(&warning);
+                }
                 let errs = validate_asset_file(*asset_type, &content, &relative_path, &context);
                 if !errs.is_empty() {
                     validation_errors.extend(errs);

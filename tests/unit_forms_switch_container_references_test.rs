@@ -216,7 +216,9 @@ fn test_sdk_fatal_fader_settings_are_rejected() {
         c.validate_rules(&ctx).unwrap_err().field.as_deref(),
         Some("fader")
     );
-    c.fader = Some("Wobbly".to_string());
+    c.fader = Some("PluginFader".to_string());
+    assert!(c.validate_rules(&ctx).is_ok());
+    c.fader = Some(String::new());
     assert_eq!(
         c.validate_rules(&ctx).unwrap_err().field.as_deref(),
         Some("fader")
@@ -229,7 +231,7 @@ fn test_sdk_fatal_fader_settings_are_rejected() {
     let mut e = entry(101, &[11]);
     e.fade_out = Some(FadeTransitionSettings {
         duration: 1.0,
-        fader: Some("Wobbly".to_string()),
+        fader: Some(String::new()),
     });
     let err = container(vec![e]).validate_rules(&ctx).unwrap_err();
     assert_eq!(err.field.as_deref(), Some("entries[0].fade_out.fader"));

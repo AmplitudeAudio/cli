@@ -246,6 +246,7 @@ fn create_attenuation(
     let json_content = serde_json::to_string_pretty(&attenuation)
         .context("Failed to serialize attenuation to JSON")?;
     atomic_write(&file_path, json_content.as_bytes())?;
+    super::warn_unknown_faders(&serde_json::to_value(&attenuation)?, output);
 
     match output.mode() {
         OutputMode::Json => output.success(
@@ -433,6 +434,7 @@ fn update_attenuation(
     let json_content =
         serde_json::to_string_pretty(&merged).context("Failed to serialize attenuation to JSON")?;
     atomic_write(&file_path, json_content.as_bytes())?;
+    super::warn_unknown_faders(&merged, output);
 
     match output.mode() {
         OutputMode::Json => output.success(

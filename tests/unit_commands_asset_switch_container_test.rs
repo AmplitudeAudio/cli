@@ -406,7 +406,7 @@ async fn test_entry_syntax_errors_are_field_errors() {
         "step1,states=wood,bogus=1",
         "step1,states=wood,fade-in=abc",
         "step1,states=wood,fade-in=-1",
-        "step1,states=wood,fade-in=1:Wobbly",
+        "step1,states=wood,fade-in=1:",
         "step1,states=wood,continue=maybe",
         "step1,states=wood,states=stone",
         ",states=wood",

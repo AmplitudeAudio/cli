@@ -309,16 +309,14 @@ impl Asset for Collection {
             .with_field("gain"));
         }
 
-        // Validate fader algorithm is a known value
-        if let Some(fader_str) = &self.fader
-            && FaderAlgorithm::from_str(fader_str).is_err()
-        {
+        // Plugins register faders too, so any name can be right.
+        if self.fader.as_deref().is_some_and(|f| f.trim().is_empty()) {
             return Err(ValidationError::type_rule_violation(
-                format!("Unknown fader algorithm: '{}'", fader_str),
-                "Fader must be a valid algorithm name",
+                "Fader name is empty",
+                "Fader must be the name of a registered fader",
             )
             .with_suggestion(format!(
-                "Use one of: {}",
+                "Use one of: {}, or a fader of a plugin",
                 super::extensions::FADER_ALGORITHM_NAMES.join(", ")
             ))
             .with_field("fader"));
@@ -620,14 +618,15 @@ mod tests {
     }
 
     #[test]
-    fn test_collection_validate_rules_fails_invalid_fader() {
+    fn test_collection_validate_rules_fails_empty_fader_only() {
         let context = ProjectContext::empty();
         let mut c = Collection::builder(1, "test").build();
-        c.fader = Some("InvalidFader".to_string());
+        c.fader = Some("PluginFader".to_string());
+        assert!(c.validate_rules(&context).is_ok());
+        c.fader = Some(String::new());
         let result = c.validate_rules(&context);
         assert!(result.is_err());
         let err = result.unwrap_err();
-        assert!(err.what().contains("Unknown fader algorithm"));
         assert_eq!(err.field, Some("fader".to_string()));
     }
 

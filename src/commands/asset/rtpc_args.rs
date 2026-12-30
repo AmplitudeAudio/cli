@@ -24,6 +24,7 @@ use clap::Args;
 
 use crate::assets::extensions::FADER_ALGORITHM_NAMES;
 use crate::common::errors::{CliError, codes};
+use crate::forms::fader::resolve_fader;
 use crate::services::rtpc::{FadePatch, RtpcPatch};
 
 /// Every RTPC flag; shared by `create` and `update`.
@@ -88,24 +89,20 @@ fn check_duration(flag: &str, value: f64) -> Result<f64> {
     .into())
 }
 
-/// Resolves a fader name to its canonical spelling (case-insensitive).
+/// Resolves a fader name: one of the SDK (case-insensitive), or the exact name of one of a plugin.
 pub fn parse_fader(flag: &str, text: &str) -> Result<String> {
-    FADER_ALGORITHM_NAMES
-        .iter()
-        .find(|n| n.eq_ignore_ascii_case(text.trim()))
-        .map(|n| n.to_string())
-        .ok_or_else(|| {
-            CliError::new(
-                codes::ERR_VALIDATION_FIELD,
-                format!("Invalid {flag}: unknown fader '{}'", text.trim()),
-                format!(
-                    "The fader must be one of: {}",
-                    FADER_ALGORITHM_NAMES.join(", ")
-                ),
-            )
-            .with_suggestion(format!("Use {flag} with one of the listed faders"))
-            .into()
-        })
+    resolve_fader(text).ok_or_else(|| {
+        CliError::new(
+            codes::ERR_VALIDATION_FIELD,
+            format!("Invalid {flag}: the fader name is empty"),
+            "A fader is found by its name",
+        )
+        .with_suggestion(format!(
+            "Use one of: {}, or a fader of a plugin",
+            FADER_ALGORITHM_NAMES.join(", ")
+        ))
+        .into()
+    })
 }
 
 /// Turns the raw flags into a patch.

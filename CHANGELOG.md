@@ -20,6 +20,9 @@ version that ships it. Each version uses the sections it needs among `Added`, `C
   In a terminal, `am` also asks for it. The SDK refuses a seek without a position.
 - `.amignore`, at the root of a project, lists the files of its asset folders that are not part of it, in the format of a
   `.gitignore`. `am project validate` and `am project build` skip them, as Amplitude Studio does.
+- The faders of plugins: `am` accepts any fader name, and warns when the SDK does not have one with that name. Before, it
+  refused them. In a terminal, choose "Other (plugin fader)" to type a name.
+- The `Exponential` fader of the SDK is in the choices.
 
 ### Changed
 
