@@ -29,7 +29,15 @@ use crate::assets::engine_config_fields::{
 use crate::common::errors::{CliError, codes};
 
 /// The sections of the engine config in schema order, then the top-level keys.
-const KEY_ORDER: &[&str] = &["output", "mixer", "hrtf", "game", "buses_file", "driver"];
+const KEY_ORDER: &[&str] = &[
+    "output",
+    "mixer",
+    "hrtf",
+    "game",
+    "buses_file",
+    "driver",
+    "streaming",
+];
 
 /// Curves used for `game.obstruction` / `game.occlusion` when none are given.
 ///

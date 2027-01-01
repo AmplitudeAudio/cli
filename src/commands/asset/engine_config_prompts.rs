@@ -32,12 +32,13 @@ use crate::input::{Input, select_index};
 
 const ACCEPT_DEFAULTS_PROMPT: &str = "Accept defaults for the remaining optional fields";
 const HRTF_PROMPT: &str = "Configure HRTF (needed for binaural panning)?";
-const SECTIONS: [Option<&str>; 5] = [
+const SECTIONS: [Option<&str>; 6] = [
     Some("output"),
     Some("mixer"),
     Some("hrtf"),
     Some("game"),
     None,
+    Some("streaming"),
 ];
 const DONE: &str = "Done";
 

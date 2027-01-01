@@ -48,13 +48,14 @@ fn parse_curve_part_reads_five_fields() {
 }
 
 #[test]
+fn parse_curve_part_keeps_the_name_of_a_plugin_fader() {
+    let part = parse_curve_part("0,0,1,1,wobble").unwrap();
+    assert_eq!(part.fader.as_deref(), Some("wobble"));
+}
+
+#[test]
 fn parse_curve_part_rejects_malformed_input_naming_format() {
-    for bad in [
-        "0,0,1",
-        "a,0,1,1,linear",
-        "0,0,1,1,wobble",
-        "0,0,NaN,1,linear",
-    ] {
+    for bad in ["0,0,1", "a,0,1,1,linear", "0,0,1,1,", "0,0,NaN,1,linear"] {
         let err = parse_curve_part(bad).unwrap_err().to_string();
         assert!(
             err.contains("start_x,start_y,end_x,end_y,fader") || err.contains("fader"),
@@ -63,11 +64,8 @@ fn parse_curve_part_rejects_malformed_input_naming_format() {
     }
     let err = parse_curve_part("0,0,1").unwrap_err().to_string();
     assert!(err.contains("start_x,start_y,end_x,end_y,fader"), "{err}");
-    let err = parse_curve_part("0,0,1,1,wobble").unwrap_err().to_string();
-    assert!(
-        err.contains("wobble") && err.contains("SCurveSmooth"),
-        "{err}"
-    );
+    let err = parse_curve_part("0,0,1,1,").unwrap_err().to_string();
+    assert!(err.contains("SCurveSmooth"), "{err}");
 }
 
 #[test]
@@ -121,7 +119,7 @@ fn json_curve_error(body: &str) -> String {
 }
 
 #[test]
-fn json_curve_requires_a_valid_fader_on_every_part() {
+fn json_curve_requires_a_fader_on_every_part() {
     let missing = json_curve_error(
         r#"{"parts":[{"start":{"x":0.0,"y":0.0},"end":{"x":1.0,"y":1.0},"fader":"Linear"},{"start":{"x":1.0,"y":0.0},"end":{"x":2.0,"y":1.0}}]}"#,
     );
@@ -130,14 +128,11 @@ fn json_curve_requires_a_valid_fader_on_every_part() {
         "{missing}"
     );
     assert!(missing.contains("SCurveSharp"), "{missing}");
-    let unknown = json_curve_error(
-        r#"{"parts":[{"start":{"x":0.0,"y":0.0},"end":{"x":1.0,"y":1.0},"fader":"Wobble"}]}"#,
+    let empty = json_curve_error(
+        r#"{"parts":[{"start":{"x":0.0,"y":0.0},"end":{"x":1.0,"y":1.0},"fader":""}]}"#,
     );
-    assert!(
-        unknown.contains("part 1") && unknown.contains("Wobble"),
-        "{unknown}"
-    );
-    assert!(unknown.contains("EaseInOut"), "{unknown}");
+    assert!(empty.contains("part 1"), "{empty}");
+    assert!(empty.contains("EaseInOut"), "{empty}");
 }
 
 #[test]

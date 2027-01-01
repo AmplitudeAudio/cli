@@ -17,9 +17,9 @@
 use anyhow::Result;
 use inquire::validator::Validation;
 
-use crate::assets::extensions::FADER_ALGORITHM_NAMES;
 use crate::assets::generated::{FadeTransitionSettings, SwitchContainerEntry};
 use crate::assets::{AssetType, ProjectValidator};
+use crate::forms::fader::prompt_fader;
 use crate::forms::pick::pick_reference;
 use crate::forms::references::{RefTarget, rule_for};
 use crate::input::{Input, select_index};
@@ -105,10 +105,7 @@ fn prompt_fade(input: &dyn Input, label: &str) -> Result<Option<FadeTransitionSe
         return Ok(None);
     }
     let duration = prompt_seconds(input, &format!("Duration of the {label} fade in seconds"))?;
-    // Linear first so accepting the first option matches the default fader.
-    let mut names = to_labels(FADER_ALGORITHM_NAMES);
-    names.sort_by_key(|name| name != DEFAULT_FADER);
-    let fader = names[select_index(input, &format!("Fader of the {label} fade"), &names)?].clone();
+    let fader = prompt_fader(input, &format!("Fader of the {label} fade"), DEFAULT_FADER)?;
     Ok(Some(FadeTransitionSettings {
         duration,
         fader: Some(fader),

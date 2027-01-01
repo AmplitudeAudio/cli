@@ -22,6 +22,7 @@
 pub mod coverage;
 pub mod curve;
 pub mod describe;
+pub mod fader;
 pub mod field;
 pub mod field_docs;
 pub mod in_use;

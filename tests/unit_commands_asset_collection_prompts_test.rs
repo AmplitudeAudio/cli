@@ -49,7 +49,7 @@ async fn test_interactive_create_walks_every_field() {
             "step1",    // entry 1 sound
             "step2",    // entry 2 sound
         ],
-        &["3", "0.7", "1.1", "100", "2", "1"],
+        &["3", "0.7", "1.1", "100", "2", "1", "steps, wet"],
     )
     .with_confirms(&[
         false, // accept defaults?
@@ -62,6 +62,7 @@ async fn test_interactive_create_walks_every_field() {
         false, // entry 2 gain
         false, // entry 2 pitch
         false, // add another
+        true,  // change tags
     ]);
 
     let (result, _out) = run(&fx, &["create", "steps"], &input).await;
@@ -94,6 +95,7 @@ async fn test_interactive_create_walks_every_field() {
     assert_eq!(c.scope, Scope::Entity);
     assert_eq!(c.fader.as_deref(), Some("EaseIn"));
     assert_eq!(c.play_mode.to_string(), "PlayAll");
+    assert_eq!(c.tags, Some(vec!["steps".to_string(), "wet".to_string()]));
     assert_eq!(c.gain.as_ref().and_then(|g| g.as_static()), Some(0.7));
     assert_eq!(c.pitch.as_ref().and_then(|g| g.as_static()), Some(1.1));
     assert_eq!(c.priority.as_ref().and_then(|g| g.as_static()), Some(100.0));

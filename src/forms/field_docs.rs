@@ -59,6 +59,10 @@ const SOUND_DOCS: &[(&str, &str)] = &[
         "The scope where to apply this sound. The default is World.",
     ),
     ("fader", "The fader algorithm used by this sound."),
+    (
+        "tags",
+        "The tags of this sound, used to match it with sound selectors.",
+    ),
     ("path", "Path to the audio sample file."),
     (
         "spread",

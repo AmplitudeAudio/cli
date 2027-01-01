@@ -53,24 +53,27 @@ use super::sound_args::with_warnings;
 const ASSET_NAME: &str = "Event";
 
 /// Syntax help shared by the flags that take actions.
-const ACTION_HELP: &str = "TYPE:TARGET[,TARGET...][,active=BOOL][,scope=world|entity]";
+const ACTION_HELP: &str =
+    "TYPE:TARGET[,TARGET...][,active=BOOL][,scope=world|entity][,position=MS]";
 
 /// Event asset subcommands.
 #[derive(Subcommand, Debug)]
 pub enum EventCommands {
     /// Create a new event asset
     #[command(
-        after_help = "Action syntax: TYPE:TARGET[,TARGET...][,active=BOOL][,scope=world|entity]
+        after_help = "Action syntax: TYPE:TARGET[,TARGET...][,active=BOOL][,scope=world|entity][,position=MS]
   TYPE     none, play, pause, resume, stop, seek, mute-bus, unmute-bus, wait
   TARGET   a name or ID. Play/pause/resume/stop/seek act on sounds, collections or switch
            containers; mute-bus/unmute-bus on buses. Write kind:name (sound:hit,
            collection:hit, switch-container:music, bus:sfx) when a name exists in several kinds.
-           wait takes its duration in milliseconds instead (wait:500).
+           wait has no target, but its duration in milliseconds (wait:500).
   active   whether the action runs (default: true)
   scope    world or entity (default: entity)
+  position where seek moves the sounds, in milliseconds (seek only, required)
 
 Examples:
   am asset event create play_music --action play:music_loop
+  am asset event create skip_intro --action seek:music_loop,position=1500
   am asset event create ui_click --action play:click,scope=world --action wait:200
   am asset event create duck_sfx --run-mode sequential --action mute-bus:sfx --action wait:1000 \\
       --action unmute-bus:sfx

@@ -36,7 +36,9 @@
 //! validator.validate_sound_exists(999)?;       // Err if no sound with ID 999
 //! ```
 
+use super::files::list_asset_files;
 use super::{AssetType, ValidationError, ValidationLayer};
+use crate::common::amignore::AmIgnore;
 use crate::common::errors::codes;
 use crate::forms::references::RefTarget;
 use crate::presentation::Output;
@@ -157,6 +159,16 @@ impl ProjectValidator {
     /// Returns an error only for I/O failures that prevent scanning entirely
     /// (e.g., permission denied on the sources directory itself).
     pub fn new(project_root: PathBuf, output: &dyn Output) -> anyhow::Result<Self> {
+        Self::new_except(project_root, &AmIgnore::none(), output)
+    }
+
+    /// [`ProjectValidator::new`] without the ignored files, which the build does not have: a
+    /// reference to one of their assets is not valid.
+    pub fn new_except(
+        project_root: PathBuf,
+        ignore: &AmIgnore,
+        output: &dyn Output,
+    ) -> anyhow::Result<Self> {
         // Read .amproject to get the configured sources directory
         let sources_dir = match crate::common::utils::read_amproject_file(&project_root) {
             Ok(config) => {
@@ -199,10 +211,10 @@ impl ProjectValidator {
         ];
 
         for asset_type in &asset_types {
-            validator.scan_assets_of_type(*asset_type, output)?;
+            validator.scan_assets_of_type(*asset_type, ignore, output)?;
         }
 
-        validator.scan_buses(output);
+        validator.scan_buses(ignore, output);
 
         Ok(validator)
     }
@@ -532,8 +544,8 @@ impl ProjectValidator {
 
     /// Indexes the buses of every `*.buses.json` file of the sources dir and
     /// the project root. Unreadable or malformed files are skipped with a warning.
-    fn scan_buses(&mut self, output: &dyn Output) {
-        let scan = match super::bus::scan_bus_files(&self.project_root) {
+    fn scan_buses(&mut self, ignore: &AmIgnore, output: &dyn Output) {
+        let scan = match super::bus::scan_bus_files_except(&self.project_root, ignore) {
             Ok(scan) => scan,
             Err(_) => return,
         };
@@ -560,7 +572,9 @@ impl ProjectValidator {
         }
 
         // Engine configs name the bus file the engine loads.
-        if let Ok(scan) = super::engine_config::scan_engine_configs(&self.project_root) {
+        if let Ok(scan) =
+            super::engine_config::scan_engine_configs_except(&self.project_root, ignore)
+        {
             self.active_bus_file = super::engine_config::active_bus_file(&scan.files);
         }
     }
@@ -576,6 +590,7 @@ impl ProjectValidator {
     fn scan_assets_of_type(
         &mut self,
         asset_type: AssetType,
+        ignore: &AmIgnore,
         output: &dyn Output,
     ) -> anyhow::Result<()> {
         let dir = self.sources_dir.join(asset_type.directory_name());
@@ -585,14 +600,7 @@ impl ProjectValidator {
         }
 
         // Walk recursively to handle subdirectories (e.g., sounds/footsteps/grass/)
-        for entry in walkdir::WalkDir::new(&dir).into_iter().flatten() {
-            let path = entry.into_path();
-
-            // Only process .json files
-            if !path.is_file() || path.extension().is_none_or(|ext| ext != "json") {
-                continue;
-            }
-
+        for path in list_asset_files(&dir, ignore).files {
             // Read and parse the JSON file
             let content = match fs::read_to_string(&path) {
                 Ok(c) => c,

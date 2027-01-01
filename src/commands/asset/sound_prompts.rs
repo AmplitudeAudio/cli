@@ -20,15 +20,17 @@
 use anyhow::Result;
 use inquire::validator::Validation;
 
-use crate::assets::extensions::FADER_ALGORITHM_NAMES;
 use crate::assets::generated::{Scope, Spatialization};
 use crate::assets::{AssetType, ProjectValidator, RtpcCompatibleValue, Sound};
 use crate::common::errors::{CliError, codes};
+use crate::forms::fader::{prompt_fader, prompt_fader_change};
 use crate::forms::pick::{NONE_LABEL, pick_reference, target_label};
 use crate::forms::references::rule_for;
 use crate::forms::rtpc_value::prompt_rtpc_value;
 use crate::input::{Input, select_index};
 use crate::services::sound::{DEFAULT_GAIN, DEFAULT_PRIORITY, SoundPatch};
+
+use super::sound_args::{NONE_KEYWORD, parse_tags};
 
 pub(super) const ACCEPT_DEFAULTS_PROMPT: &str = "Accept defaults for remaining optional fields?";
 const KEEP_LABEL: &str = "(keep current)";
@@ -212,12 +214,8 @@ pub fn complete_create_patch(
     };
     let fader = match &patch.fader {
         Some(fader) => fader.clone(),
-        None => {
-            // Linear first so accepting the first option matches the non-interactive default.
-            let mut names = to_labels(FADER_ALGORITHM_NAMES);
-            names.sort_by_key(|name| name != DEFAULT_FADER);
-            names[select_index(input, "Fader", &names)?].clone()
-        }
+        // The first option is the non-interactive default.
+        None => prompt_fader(input, "Fader", DEFAULT_FADER)?,
     };
     let gain = match &patch.gain {
         Some(v) => v.clone(),
@@ -278,6 +276,10 @@ pub fn complete_create_patch(
             )?]
         }
     };
+    let tags = match patch.tags {
+        Some(tags) => Some(tags),
+        None => ask_tags(input, &[])?,
+    };
 
     Ok(SoundPatch {
         attenuation: Some(attenuation),
@@ -293,6 +295,7 @@ pub fn complete_create_patch(
         loop_enabled: Some(loop_enabled),
         loop_count,
         spatialization: Some(spatialization),
+        tags,
         ..patch
     })
 }
@@ -416,6 +419,37 @@ pub(super) fn ask_rtpc(
     prompt_checked_rtpc(input, validator, label, start, range).map(Some)
 }
 
+fn parse_tag_list(text: &str) -> Result<Vec<String>> {
+    parse_tags(&text.split(',').map(str::to_string).collect::<Vec<_>>())
+}
+
+/// Asks for new tags; `None` when the answer is to keep the current ones.
+pub(super) fn ask_tags(input: &dyn Input, current: &[String]) -> Result<Option<Vec<String>>> {
+    let shown = if current.is_empty() {
+        NONE_KEYWORD.to_string()
+    } else {
+        current.join(",")
+    };
+    if !input.confirm(&format!("Change tags? (current: {shown})"), Some(false))? {
+        return Ok(None);
+    }
+    let text = input.prompt_text_with_default(
+        &format!("Tags, comma-separated ('{NONE_KEYWORD}' for no tags)"),
+        &shown,
+        Some(&|text: &str| {
+            Ok(match parse_tag_list(text) {
+                Err(e) => Validation::Invalid(e.to_string().into()),
+                Ok(tags) if tags.iter().any(String::is_empty) => {
+                    Validation::Invalid("A tag cannot be empty".into())
+                }
+                Ok(_) => Validation::Valid,
+            })
+        }),
+    )?;
+    let tags = parse_tag_list(&text)?;
+    Ok((tags != current).then_some(tags))
+}
+
 /// Offers every sound field with the current value; unchanged fields stay out of the patch.
 pub fn prompt_update_patch(
     input: &dyn Input,
@@ -441,12 +475,7 @@ pub fn prompt_update_patch(
     let scope =
         ask_choice(input, "Scope", &to_labels(&SCOPE_LABELS), current_scope)?.map(|i| SCOPES[i]);
 
-    let faders = to_labels(FADER_ALGORITHM_NAMES);
-    let current_fader = faders
-        .iter()
-        .position(|f| Some(f.as_str()) == sound.fader.as_deref());
-    let fader =
-        ask_choice_or_unset(input, "Fader", &faders, current_fader)?.map(|i| faders[i].clone());
+    let fader = prompt_fader_change(input, "Fader", sound.fader.as_deref(), DEFAULT_FADER)?;
 
     let gain = ask_rtpc(
         input,
@@ -506,6 +535,7 @@ pub fn prompt_update_patch(
         current_spat,
     )?
     .map(|i| SPATIALIZATIONS[i]);
+    let tags = ask_tags(input, sound.tags.as_deref().unwrap_or(&[]))?;
 
     Ok(SoundPatch {
         audio_file,
@@ -523,5 +553,6 @@ pub fn prompt_update_patch(
         loop_enabled,
         loop_count,
         spatialization,
+        tags,
     })
 }

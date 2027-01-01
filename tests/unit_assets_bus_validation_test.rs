@@ -214,8 +214,11 @@ fn test_duck_bus_rules() {
     assert!(message(&v).contains("fade_out"), "{}", message(&v));
 
     let mut v = base.clone();
-    v["buses"][1]["duck_buses"][0]["fade_out"]["fader"] = json!("Nope");
-    assert!(message(&v).contains("Nope"), "{}", message(&v));
+    v["buses"][1]["duck_buses"][0]["fade_out"]["fader"] = json!("");
+    assert!(message(&v).contains("fader"), "{}", message(&v));
+
+    v["buses"][1]["duck_buses"][0]["fade_out"]["fader"] = json!("my_plugin_fader");
+    assert!(validate_bus_file(&v).is_ok());
 
     let mut v = base;
     v["buses"][1]["duck_buses"][0]["fade_in"]["duration"] = json!(-1.0);

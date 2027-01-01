@@ -12,40 +12,38 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use colored::*;
 use log::info;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::project_build_output::BuildFolders;
 use super::project_root_files::{RootFileFinding, validate_root_files};
 use crate::compiler;
 use crate::{
-    app::Resource,
     assets::{
         Asset, AssetType, Collection, Effect, Event, ProjectContext, ProjectValidator, Sound,
         Soundbank, Switch, SwitchContainer,
+        files::{AssetFiles, list_asset_files},
     },
     common::{
+        amignore::AmIgnore,
         errors::{CliError, codes, project_already_exists, project_not_initialized},
-        utils::{
-            ASSET_DIR_ATTENUATORS, ASSET_DIR_COLLECTIONS, ASSET_DIR_EFFECTS, ASSET_DIR_EVENTS,
-            ASSET_DIR_PIPELINES, ASSET_DIR_RTPC, ASSET_DIR_SOUNDBANKS, ASSET_DIR_SOUNDS,
-            ASSET_DIR_SWITCH_CONTAINERS, ASSET_DIR_SWITCHES, count_assets_by_type,
-            read_amproject_file, validate_project_name,
-        },
+        paths::{full_path, path_in_project, without_dots},
+        utils::{count_assets_by_type, read_amproject_file, validate_project_name},
     },
     config::sdk::discover_sdk,
     database::{
         Database, db_create_project, db_forget_project, db_get_project_by_name,
-        db_get_project_by_path, db_get_projects_filtered, db_get_template_by_name,
-        db_get_templates, db_set_project_favorite,
-        entities::{ProjectConfiguration, Template},
+        db_get_project_by_path, db_get_projects_filtered, db_get_templates,
+        db_set_project_favorite, db_set_project_path,
+        entities::{Project, ProjectConfiguration, Template},
     },
+    forms::fader::fader_warnings,
     input::Input,
     presentation::{Output, OutputMode},
     schema::loader::load_schemas,
@@ -54,7 +52,7 @@ use clap::{Subcommand, value_parser};
 use inquire::{CustomUserError, validator::Validation};
 use serde_json::json;
 
-const DEFAULT_TEMPLATE: &str = "default";
+pub(super) const DEFAULT_TEMPLATE: &str = "default";
 
 /// Width of the separator line in project info display.
 const PROJECT_INFO_SEPARATOR_WIDTH: usize = 40;
@@ -269,10 +267,10 @@ pub async fn handler(
                 project_template = Some(templates[selected_idx].name.clone());
             }
 
-            handle_init_project_command(
+            super::project_init::handle_init_project_command(
                 project_name.as_deref().unwrap(),
                 project_template.as_deref().unwrap_or(""),
-                no_register,
+                *no_register,
                 database,
                 input,
                 output,
@@ -351,163 +349,6 @@ pub async fn handler(
     }
 }
 
-async fn handle_init_project_command(
-    name: &str,
-    template: &str,
-    no_register: &bool,
-    database: Option<Arc<Database>>,
-    input: &dyn Input,
-    output: &dyn Output,
-) -> anyhow::Result<()> {
-    let project_name = transform_name(name);
-
-    if !no_register
-        && let Ok(Some(p)) = db_get_project_by_name(project_name.as_str(), database.clone())
-    {
-        output.warning(&format!(
-            "A project with the name {} is already registered at path {}",
-            project_name.cyan(),
-            p.path.cyan()
-        ));
-
-        if input.confirm(
-            "Do you want to forget that project and create this new one?",
-            None,
-        )? {
-            info!("Unregistering previous project...");
-            db_forget_project(p.id.unwrap(), database.clone())?;
-        } else {
-            return Err(project_already_exists(&project_name)
-                .with_suggestion("Use the --no-register flag to create without registering, or choose a different name")
-                .into());
-        }
-    }
-
-    output.progress(
-        format!(
-            "Initializing project {} using template {}...",
-            project_name.cyan(),
-            template.cyan()
-        )
-        .as_str(),
-    );
-
-    let cwd = env::current_dir()?;
-    let project_path = &cwd.join(&project_name);
-
-    if project_path.exists() && project_path.read_dir()?.next().is_some() {
-        output.warning(&format!(
-            "The project path {} already exists and is not empty",
-            project_path.to_str().unwrap_or_default().cyan()
-        ));
-
-        if input.confirm(
-            "Do you want to overwrite the directory? All existing content will be deleted!",
-            None,
-        )? {
-            fs::remove_dir_all(project_path)?;
-        } else {
-            return Err(CliError::new(
-                codes::ERR_PROJECT_ALREADY_EXISTS,
-                "Cannot create project",
-                "The project directory already exists and is not empty",
-            )
-            .with_context(project_path.display().to_string())
-            .into());
-        }
-    }
-
-    fs::create_dir_all(project_path)?;
-
-    if template != DEFAULT_TEMPLATE {
-        if let Some(t) = db_get_template_by_name(template, database.clone())? {
-            let template_path = PathBuf::from(t.path);
-            if !template_path.exists() {
-                return Err(CliError::new(
-                    codes::ERR_VALIDATION_FIELD,
-                    "Template directory does not exist",
-                    "The registered template path is invalid or has been moved",
-                )
-                .with_context(template_path.display().to_string())
-                .into());
-            }
-
-            fs::copy(&template_path, project_path).map_err(|e| {
-                CliError::new(
-                    codes::ERR_TEMPLATE_COPY_FAILED,
-                    format!("Failed to copy template from {}", template_path.display()),
-                    format!("Underlying OS error: {}", e),
-                )
-            })?;
-        } else {
-            return Err(CliError::new(
-                codes::ERR_VALIDATION_FIELD,
-                "Template not found",
-                "The selected template is not registered",
-            )
-            .with_context(template)
-            .with_suggestion("Use 'am template list' to see available templates")
-            .into());
-        }
-    } else {
-        let sources_dir = project_path.join("sources");
-
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_ATTENUATORS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_COLLECTIONS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_EFFECTS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_EVENTS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_PIPELINES))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_RTPC))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_SOUNDBANKS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_SOUNDS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_SWITCH_CONTAINERS))?;
-        fs::create_dir_all(sources_dir.join(ASSET_DIR_SWITCHES))?;
-
-        if let Some(file) = Resource::get("default.config.json") {
-            fs::write(sources_dir.join("pc.config.json"), file.data)?;
-        }
-
-        if let Some(file) = Resource::get("default.buses.json") {
-            fs::write(sources_dir.join("pc.buses.json"), file.data)?;
-        }
-
-        if let Some(file) = Resource::get("default.pipeline.json") {
-            fs::write(
-                sources_dir.join(ASSET_DIR_PIPELINES).join("pc.json"),
-                file.data,
-            )?;
-        }
-
-        fs::create_dir_all(project_path.join("build"))?;
-        fs::create_dir_all(project_path.join("data"))?;
-        fs::create_dir_all(project_path.join("plugins"))?;
-
-        let mut amproject = fs::File::create(project_path.join(".amproject"))?;
-
-        let project = &ProjectConfiguration {
-            name: project_name,
-            default_configuration: "pc.config.amconfig".to_string(),
-            build_dir: "build".to_string(),
-            data_dir: "data".to_string(),
-            sources_dir: "sources".to_string(),
-            version: 1,
-        };
-
-        if !no_register {
-            register_project(project, project_path, database)?;
-        }
-
-        amproject.write_all(serde_json::to_string(project)?.as_bytes())?;
-    }
-
-    output.success(
-        json!(format!("Project {} created successfully", name)),
-        None,
-    );
-
-    Ok(())
-}
-
 async fn handle_register_project_command(
     path: &std::path::Path,
     database: Option<Arc<Database>>,
@@ -524,19 +365,22 @@ async fn handle_register_project_command(
     let amproject_content = fs::read_to_string(&amproject)?;
     let project_config: ProjectConfiguration = serde_json::from_str(&amproject_content)?;
     let project_name = project_config.name.clone();
+    let folder = full_path(path)
+        .with_context(|| format!("Failed to find the full path of {}", path.display()))?;
+    let project = project_config.to_project(
+        folder
+            .to_str()
+            .context("The path of the project is not valid Unicode")?,
+    );
 
     if let Ok(Some(p)) = db_get_project_by_name(project_name.as_str(), database.clone()) {
-        let normalized_existing = normalize_path(std::path::Path::new(&p.path));
-        let normalized_new = normalize_path(path);
-
-        if normalized_existing == normalized_new {
-            output.success(
-                json!(format!(
-                    "Project {} is already registered",
-                    project_config.name
-                )),
-                None,
-            );
+        if is_same_project(&p, &folder) {
+            let mut message = format!("Project {project_name} is already registered");
+            if p.path != project.path {
+                db_set_project_path(p.id.unwrap(), &project.path, database)?;
+                message += &format!(". Its path was '{}', and is now {}", p.path, project.path);
+            }
+            output.success(json!(message), None);
             return Ok(());
         }
 
@@ -559,7 +403,7 @@ async fn handle_register_project_command(
         }
     }
 
-    register_project(&project_config, path, database)?;
+    db_create_project(&project, database)?;
 
     output.success(
         json!(format!(
@@ -572,6 +416,17 @@ async fn handle_register_project_command(
     Ok(())
 }
 
+/// Whether a registered project is the one of the same name in `folder`.
+///
+/// Older versions stored a relative path as it was typed, and no one knows from which folder. Such
+/// a path is of another project only when it leads to one of the same name from here.
+fn is_same_project(registered: &Project, folder: &Path) -> bool {
+    let path = Path::new(&registered.path);
+    same_file::is_same_file(path, folder).unwrap_or(false)
+        || (path.is_relative()
+            && !read_amproject_file(path).is_ok_and(|other| other.name == registered.name))
+}
+
 async fn handle_unregister_project_command(
     name: &str,
     delete: &bool,
@@ -580,6 +435,19 @@ async fn handle_unregister_project_command(
     output: &dyn Output,
 ) -> anyhow::Result<()> {
     if let Ok(Some(p)) = db_get_project_by_name(name, database.clone()) {
+        if *delete && Path::new(&p.path).is_relative() {
+            return Err(CliError::new(
+                codes::ERR_VALIDATION_FIELD,
+                format!("Cannot delete the files of project '{name}'"),
+                "It is registered with a relative path, which does not tell where it is",
+            )
+            .with_context(p.path)
+            .with_suggestion(
+                "Run 'am project register' in the folder of the project, then try again",
+            )
+            .into());
+        }
+
         output.progress("Unregistering project...");
         db_forget_project(p.id.unwrap(), database.clone())?;
 
@@ -816,9 +684,7 @@ async fn handle_info_current_dir(
 
                 match input.confirm("Would you like to register it now?", Some(false)) {
                     Ok(true) => {
-                        let project = config.to_project(cwd_str);
-                        db_create_project(&project, database)?;
-                        output.success(json!("Project registered successfully!"), None);
+                        handle_register_project_command(cwd, database, input, output).await?;
                     }
                     Ok(false) | Err(_) => {
                         output.progress(&format!(
@@ -879,38 +745,8 @@ fn display_project_info(
     }
 }
 
-fn normalize_path(path: &std::path::Path) -> String {
-    // Normalize the path by resolving . and .. components
-    // without requiring the path to exist (unlike canonicalize)
-    let mut components = Vec::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::Prefix(_) | std::path::Component::RootDir => {
-                components.push(component);
-            }
-            std::path::Component::CurDir => {
-                // Skip . components
-            }
-            std::path::Component::ParentDir => {
-                // Pop the last component if it's a normal directory
-                if let Some(last) = components.last() {
-                    if matches!(last, std::path::Component::Normal(_)) {
-                        components.pop();
-                    } else {
-                        components.push(component);
-                    }
-                } else {
-                    components.push(component);
-                }
-            }
-            std::path::Component::Normal(_) => {
-                components.push(component);
-            }
-        }
-    }
-
-    let normalized: std::path::PathBuf = components.iter().collect();
-    normalized.to_str().unwrap_or_default().to_string()
+fn normalize_path(path: &Path) -> String {
+    without_dots(path).to_str().unwrap_or_default().to_string()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1103,16 +939,8 @@ fn validate_name(name: &str) -> Result<Validation, CustomUserError> {
     }
 }
 
-fn transform_name(name: &str) -> String {
+pub(super) fn transform_name(name: &str) -> String {
     name.to_lowercase().replace([' ', '-'], "_")
-}
-
-fn register_project(
-    config: &ProjectConfiguration,
-    path: &std::path::Path,
-    database: Option<Arc<Database>>,
-) -> Result<bool> {
-    db_create_project(&config.to_project(path.to_str().unwrap()), database.clone())
 }
 
 // =============================================================================
@@ -1268,7 +1096,8 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
     };
 
     // Build project context with validator for cross-reference checking
-    let validator = ProjectValidator::new(current_dir.clone(), output)?;
+    let ignore = AmIgnore::load(&current_dir)?;
+    let validator = ProjectValidator::new_except(current_dir.clone(), &ignore, output)?;
     let context = ProjectContext::new(current_dir.clone()).with_validator(validator);
 
     // Determine which types to validate
@@ -1290,38 +1119,13 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
             continue;
         }
 
-        let entries = match fs::read_dir(&dir) {
-            Ok(e) => e,
-            Err(e) => {
-                warnings.push(format!(
-                    "Cannot read {} directory: {}",
-                    asset_type.directory_name(),
-                    e
-                ));
-                continue;
-            }
-        };
+        let list = list_asset_files(&dir, &ignore);
+        warnings.extend(unreadable_folders(&list));
 
         let mut type_count: usize = 0;
 
-        for entry in entries {
-            let entry = match entry {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-
-            let path = entry.path();
-            if path.extension().is_none_or(|ext| ext != "json") {
-                continue;
-            }
-
-            let filename = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-
-            let relative_path = format!("sources/{}/{}", asset_type.directory_name(), filename);
+        for path in list.files {
+            let relative_path = path_in_project(&current_dir, &path);
 
             output.progress(&format!("  Validating {}...", relative_path));
 
@@ -1347,6 +1151,7 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
             let validation_errors =
                 validate_asset_file(*asset_type, &content, &relative_path, &context);
             errors.extend(validation_errors);
+            warnings.extend(file_fader_warnings(&content, &relative_path));
         }
 
         asset_summary.insert(asset_type.directory_name().to_string(), type_count);
@@ -1355,6 +1160,7 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
 
     let root_report = validate_root_files(
         &current_dir,
+        &ignore,
         context.validator.as_ref(),
         scope.buses,
         scope.engine_configs,
@@ -1367,6 +1173,7 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
         asset_summary.insert("engine_configs".to_string(), root_report.engine_configs);
         total_validated += root_report.engine_configs;
     }
+    warnings.extend(root_report.warnings);
     errors.extend(root_report.findings.into_iter().map(root_finding_to_result));
 
     // Output results
@@ -1473,6 +1280,21 @@ async fn handle_validate_project_command(scope: ValidateScope, output: &dyn Outp
     Ok(())
 }
 
+/// The warnings about the folders whose assets are not checked.
+fn unreadable_folders(list: &AssetFiles) -> Vec<String> {
+    let warning = |error| format!("Cannot read a folder of assets: {error}");
+    list.errors.iter().map(warning).collect()
+}
+
+/// The warnings about the faders of a file that only a plugin can register.
+fn file_fader_warnings(content: &str, file: &str) -> Vec<String> {
+    let asset = serde_json::from_str(content).unwrap_or_default();
+    fader_warnings(&asset)
+        .into_iter()
+        .map(|warning| format!("{file}: {warning}"))
+        .collect()
+}
+
 /// Validate a single asset file by deserializing and running type rules.
 fn validate_asset_file(
     asset_type: AssetType,
@@ -1574,6 +1396,21 @@ async fn handle_build_project_command(
 
     output.progress(&format!("Building project '{}'...", project_config.name));
 
+    // Before anything is written: the build must not touch the sources and the audio.
+    let sources_dir = current_dir.join(&project_config.sources_dir);
+    let data_dir = current_dir.join(&project_config.data_dir);
+    let build_dir = match output_dir {
+        Some(dir) => dir,
+        None => current_dir.join(&project_config.build_dir),
+    };
+    let folders = BuildFolders {
+        project_root: &current_dir,
+        sources_dir: &sources_dir,
+        data_dir: &data_dir,
+        build_dir: &build_dir,
+    };
+    folders.check(clean, &ALL_VALIDATED_TYPES)?;
+
     // Step 1: Require SDK
     let sdk = match discover_sdk() {
         Ok(sdk) => sdk,
@@ -1595,10 +1432,10 @@ async fn handle_build_project_command(
     // Step 2: Validate all assets first
     output.progress("Running validation...");
 
-    let validator = ProjectValidator::new(current_dir.clone(), output)?;
+    let ignore = AmIgnore::load(&current_dir)?;
+    let validator = ProjectValidator::new_except(current_dir.clone(), &ignore, output)?;
     let context = ProjectContext::new(current_dir.clone()).with_validator(validator);
 
-    let sources_dir = current_dir.join(&project_config.sources_dir);
     let asset_types = ALL_VALIDATED_TYPES.to_vec();
 
     let mut validation_errors: Vec<ValidationResult> = Vec::new();
@@ -1609,22 +1446,18 @@ async fn handle_build_project_command(
             continue;
         }
 
-        let walk = walkdir::WalkDir::new(&dir)
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.file_type().is_file() && e.path().extension().is_some_and(|ext| ext == "json")
-            });
+        let list = list_asset_files(&dir, &ignore);
+        for warning in unreadable_folders(&list) {
+            output.warning(&warning);
+        }
 
-        for entry in walk {
-            let path = entry.path().to_owned();
-            let relative_path = path
-                .strip_prefix(&current_dir)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .to_string();
+        for path in list.files {
+            let relative_path = path_in_project(&current_dir, &path);
 
             if let Ok(content) = fs::read_to_string(&path) {
+                for warning in file_fader_warnings(&content, &relative_path) {
+                    output.warning(&warning);
+                }
                 let errs = validate_asset_file(*asset_type, &content, &relative_path, &context);
                 if !errs.is_empty() {
                     validation_errors.extend(errs);
@@ -1694,13 +1527,7 @@ async fn handle_build_project_command(
 
     output.progress("Validation passed.");
 
-    // Step 3: Determine output directory
-    let build_dir = match output_dir {
-        Some(dir) => dir,
-        None => current_dir.join(&project_config.build_dir),
-    };
-
-    // Step 4: Clean if requested
+    // Step 3: Clean if requested
     if clean && build_dir.exists() {
         output.progress(&format!(
             "Cleaning build directory: {}...",
@@ -1711,20 +1538,25 @@ async fn handle_build_project_command(
 
     fs::create_dir_all(&build_dir)?;
 
-    // Step 5: Compile assets to FlatBuffers binaries
+    // Step 4: Compile assets to FlatBuffers binaries
     output.progress("Compiling assets...");
 
-    let build_summary =
-        compiler::compile_project(&sources_dir, &build_dir, &sdk, fail_fast, output)?;
+    let build_summary = compiler::compile_project(
+        &current_dir,
+        &sources_dir,
+        &build_dir,
+        &sdk,
+        fail_fast,
+        output,
+    )?;
 
-    // Step 6: Copy data files (audio files)
-    let data_dir = current_dir.join(&project_config.data_dir);
+    // Step 5: Copy data files (audio files)
     let mut data_files_copied: usize = 0;
     let mut data_copy_errors: Vec<(String, String)> = Vec::new();
     let mut total_size: u64 = build_summary.total_bytes;
 
     if data_dir.exists() {
-        let dest_data_dir = build_dir.join(&project_config.data_dir);
+        let dest_data_dir = folders.built_data_dir();
         fs::create_dir_all(&dest_data_dir)?;
 
         output.progress("Copying data files...");
@@ -1748,7 +1580,7 @@ async fn handle_build_project_command(
         }
     }
 
-    // Step 7: Report results
+    // Step 6: Report results
     let mut all_errors: Vec<(String, String)> = build_summary.errors.clone();
     all_errors.extend(data_copy_errors);
     let has_errors = !all_errors.is_empty();
@@ -1824,6 +1656,9 @@ async fn handle_build_project_command(
 
 /// Recursively copy a directory's contents.
 /// Returns (files_copied, total_bytes, errors).
+///
+/// A file that is its own destination, directly or through a link, is left as it is and counted:
+/// copying a file onto itself empties it.
 type CopyDirResult = (usize, u64, Vec<(String, String)>);
 fn copy_dir_recursive(
     src: &std::path::Path,
@@ -1853,6 +1688,9 @@ fn copy_dir_recursive(
             if fail_fast && !errors.is_empty() {
                 return Ok((count, bytes, errors));
             }
+        } else if same_file::is_same_file(&path, &dest_path).unwrap_or(false) {
+            count += 1;
+            bytes += entry.metadata()?.len();
         } else {
             match fs::copy(&path, &dest_path) {
                 Ok(b) => {

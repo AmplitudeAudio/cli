@@ -21,7 +21,7 @@ use anyhow::Result;
 use inquire::validator::Validation;
 
 use crate::assets::Rtpc;
-use crate::assets::extensions::FADER_ALGORITHM_NAMES;
+use crate::forms::fader::prompt_fader;
 use crate::input::Input;
 use crate::services::rtpc::{DEFAULT_FADER, FadePatch, RtpcPatch};
 
@@ -61,18 +61,6 @@ pub(super) fn ask(
     Ok(text.trim().parse()?)
 }
 
-pub(super) fn ask_fader(input: &dyn Input, label: &str, current: &str) -> Result<String> {
-    let mut faders: Vec<String> = FADER_ALGORITHM_NAMES
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    // Offer the current fader first so that confirming keeps it.
-    if let Some(index) = faders.iter().position(|f| f == current) {
-        faders.swap(0, index);
-    }
-    input.select(label, &faders)
-}
-
 /// Fills the required values (min, max) no flag provided.
 pub fn complete_required(input: &dyn Input, patch: RtpcPatch) -> Result<RtpcPatch> {
     let min_value = match patch.min_value {
@@ -107,7 +95,7 @@ fn prompt_fade(input: &dyn Input, patch: FadePatch) -> Result<FadePatch> {
     };
     let attack_fader = match patch.attack_fader {
         Some(f) => f,
-        None => ask_fader(input, "Fade attack fader", DEFAULT_FADER)?,
+        None => prompt_fader(input, "Fade attack fader", DEFAULT_FADER)?,
     };
     let release_duration = match patch.release_duration {
         Some(d) => d,
@@ -120,7 +108,7 @@ fn prompt_fade(input: &dyn Input, patch: FadePatch) -> Result<FadePatch> {
     };
     let release_fader = match patch.release_fader {
         Some(f) => f,
-        None => ask_fader(input, "Fade release fader", DEFAULT_FADER)?,
+        None => prompt_fader(input, "Fade release fader", DEFAULT_FADER)?,
     };
     Ok(FadePatch {
         enabled: Some(enabled),

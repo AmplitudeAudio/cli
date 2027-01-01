@@ -34,7 +34,7 @@ use crate::forms::validate_refs::validate_reference;
 use crate::services::switch_container::SwitchContainerPatch;
 
 use super::parse_spatialization;
-use super::sound_args::{parse_fader, parse_scope, resolve_reference, validate_gain};
+use super::sound_args::{parse_fader, parse_scope, parse_tags, resolve_reference, validate_gain};
 use super::switch_container_entry_args::{
     RawEntriesPatch, bind_entries, resolve_entries, resolve_state,
 };
@@ -57,9 +57,14 @@ pub struct SwitchContainerExtraArgs {
     #[arg(long)]
     pub scope: Option<String>,
 
-    /// Fader algorithm: Constant, Ease, EaseIn, EaseInOut, EaseOut, Linear, SCurveSmooth, SCurveSharp
+    /// Fader algorithm: Constant, Ease, EaseIn, EaseInOut, EaseOut, Exponential, Linear, SCurveSmooth, SCurveSharp,
+    /// or the name of a fader of a plugin
     #[arg(long)]
     pub fader: Option<String>,
+
+    /// Tags of the switch container, comma-separated ('none' clears them)
+    #[arg(long, value_name = "TAG", value_delimiter = ',')]
+    pub tags: Option<Vec<String>>,
 
     /// Pitch multiplier (1.0 = unchanged)
     #[arg(long)]
@@ -211,6 +216,7 @@ pub fn resolve_flags(
         )?,
         scope: extra.scope.as_deref().map(parse_scope).transpose()?,
         fader: extra.fader.as_deref().map(parse_fader).transpose()?,
+        tags: extra.tags.as_deref().map(parse_tags).transpose()?,
         gain: rtpc_value_from_flags(flags.gain, extra.gain_rtpc.as_deref(), validator)?,
         pitch: rtpc_value_from_flags(extra.pitch, extra.pitch_rtpc.as_deref(), validator)?,
         priority: rtpc_value_from_flags(

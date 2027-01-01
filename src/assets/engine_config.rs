@@ -27,6 +27,7 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 
 use super::engine_config_fields::{ENGINE_CONFIG_SUFFIX, buses_ref_name, pipeline_ref_name};
+use crate::common::amignore::AmIgnore;
 use crate::common::errors::{CliError, codes};
 use crate::common::utils::{config_write_dir, project_config_dirs};
 
@@ -69,9 +70,17 @@ pub fn engine_config_path(project_root: &Path, name: &str) -> PathBuf {
 /// project root when different), sorted by name. A name found in both
 /// places is read once, from the sources dir.
 pub fn scan_engine_configs(project_root: &Path) -> Result<EngineConfigScan> {
+    scan_engine_configs_except(project_root, &AmIgnore::none())
+}
+
+/// [`scan_engine_configs`] without the ignored files.
+pub fn scan_engine_configs_except(
+    project_root: &Path,
+    ignore: &AmIgnore,
+) -> Result<EngineConfigScan> {
     let mut scan = EngineConfigScan::default();
     for dir in project_config_dirs(project_root) {
-        let found = scan_engine_config_dir(&dir)?;
+        let found = scan_engine_config_dir(&dir, ignore)?;
         for file in found.files {
             if !scan.files.iter().any(|f| f.name == file.name) {
                 scan.files.push(file);
@@ -83,14 +92,14 @@ pub fn scan_engine_configs(project_root: &Path) -> Result<EngineConfigScan> {
     Ok(scan)
 }
 
-fn scan_engine_config_dir(root: &Path) -> Result<EngineConfigScan> {
+fn scan_engine_config_dir(root: &Path, ignore: &AmIgnore) -> Result<EngineConfigScan> {
     let mut scan = EngineConfigScan::default();
     let entries =
         fs::read_dir(root).with_context(|| format!("Failed to read {}", root.display()))?;
     let mut paths: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file())
+        .filter(|p| p.is_file() && !ignore.is_ignored(p))
         .collect();
     paths.sort();
 

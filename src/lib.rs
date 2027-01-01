@@ -36,6 +36,8 @@ pub mod services;
 pub mod commands {
     pub mod asset;
     pub mod project;
+    mod project_build_output;
+    mod project_init;
     mod project_root_files;
     pub mod sdk;
     pub mod sudo;

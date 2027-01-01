@@ -22,8 +22,9 @@
 use anyhow::Result;
 use serde_json::Value;
 
-use super::rtpc_prompts::{ask, ask_fader, validate_duration};
+use super::rtpc_prompts::{ask, validate_duration};
 use crate::assets::bus::{DEFAULT_FADER, MASTER_BUS_NAME, buses_of};
+use crate::forms::fader::prompt_fader;
 use crate::input::{Input, select_index};
 use crate::services::bus::{BusPatch, BusValues, DuckSpec, find_bus, parent_name};
 
@@ -67,14 +68,14 @@ fn prompt_duck(input: &dyn Input, targets: &[String]) -> Result<DuckSpec> {
         Some(DEFAULT_DUCK_FADE),
         validate_duration,
     )?;
-    let fade_in_fader = ask_fader(input, "Fade-in fader", DEFAULT_FADER)?;
+    let fade_in_fader = prompt_fader(input, "Fade-in fader", DEFAULT_FADER)?;
     let fade_out = ask(
         input,
         "Fade-out duration (seconds)",
         Some(DEFAULT_DUCK_FADE),
         validate_duration,
     )?;
-    let fade_out_fader = ask_fader(input, "Fade-out fader", DEFAULT_FADER)?;
+    let fade_out_fader = prompt_fader(input, "Fade-out fader", DEFAULT_FADER)?;
     Ok(DuckSpec {
         bus,
         target_gain,
@@ -134,7 +135,7 @@ pub fn complete_create(
     };
     let fader = match patch.fader {
         Some(f) => f,
-        None => ask_fader(input, "Fader", &defaults.fader)?,
+        None => prompt_fader(input, "Fader", &defaults.fader)?,
     };
     let ducks = match patch.ducks {
         Some(d) => d,
@@ -166,7 +167,7 @@ pub fn prompt_update_patch(input: &dyn Input, name: &str, file: &Value) -> Resul
     let gain = ask(input, "Gain", Some(current_gain), validate_duration)?;
     patch.gain = (gain != current_gain).then_some(gain);
 
-    let fader = ask_fader(input, "Fader", &current_fader)?;
+    let fader = prompt_fader(input, "Fader", &current_fader)?;
     patch.fader = (fader != current_fader).then_some(fader);
 
     if name != MASTER_BUS_NAME {

@@ -21,7 +21,9 @@ use anyhow::Result;
 use serde_json::Value;
 
 use crate::assets::ProjectValidator;
-use crate::assets::event_actions::{new_action, validate_action_shape, validate_action_targets};
+use crate::assets::event_actions::{
+    new_action, takes_milliseconds, validate_action_shape, validate_action_targets,
+};
 use crate::assets::generated::{EventActionDefinition, EventActionRunningMode, EventActionType};
 use crate::common::errors::{CliError, codes};
 use crate::forms::validate_refs::inactive_bus_warning;
@@ -32,7 +34,7 @@ use super::event_action_parse::{field_error, parse_action, parse_type, resolve_t
 use super::sound_args::parse_scope;
 
 /// Keys an action object of `--actions-from-json` accepts.
-const JSON_KEYS: &[&str] = &["type", "active", "scope", "targets"];
+const JSON_KEYS: &[&str] = &["type", "active", "scope", "targets", "parameters"];
 
 /// Every action-related flag of `event create` / `event update`, in one place.
 #[derive(Debug, Default, Clone)]
@@ -70,7 +72,8 @@ fn json_error(path: &Path, why: impl Into<String>) -> CliError {
         why,
     )
     .with_suggestion(
-        "The file holds a list of {\"type\": \"Play\", \"targets\": [NAME|ID...], \"active\": true, \"scope\": \"World\"} objects",
+        "The file holds a list of {\"type\": \"Play\", \"targets\": [NAME|ID...], \"active\": true, \"scope\": \"World\"} objects. \
+         Seek and Wait also need their time in milliseconds, as \"parameters\": [1500]",
     )
 }
 
@@ -95,6 +98,22 @@ fn json_targets(
         })
         .collect::<Result<_, _>>()?;
     resolve_targets(validator, type_, &raw)
+}
+
+fn json_parameters(path: &Path, type_: EventActionType, value: &Value) -> Result<Vec<f32>> {
+    let numbers = value.as_array().and_then(|items| {
+        items
+            .iter()
+            .map(|item| item.as_f64().map(|number| number as f32))
+            .collect::<Option<Vec<_>>>()
+    });
+    match numbers {
+        Some(numbers) if takes_milliseconds(type_) || numbers.is_empty() => Ok(numbers),
+        Some(_) => {
+            Err(json_error(path, format!("{type_:?} actions do not have parameters")).into())
+        }
+        None => Err(json_error(path, "'parameters' must be a list of numbers").into()),
+    }
 }
 
 fn json_action(
@@ -123,7 +142,17 @@ fn json_action(
         Some(value) => json_targets(path, type_, Some(value), validator)?,
         None => Vec::new(),
     };
+    if type_ == EventActionType::Wait && !targets.is_empty() {
+        return Err(json_error(
+            path,
+            "a Wait has no targets: write its duration in 'parameters', in milliseconds",
+        )
+        .into());
+    }
     let mut action = new_action(type_, targets);
+    if let Some(parameters) = object.get("parameters") {
+        action.parameters = Some(json_parameters(path, type_, parameters)?);
+    }
     if let Some(active) = object.get("active") {
         action.active = active
             .as_bool()

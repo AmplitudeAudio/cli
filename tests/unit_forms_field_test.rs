@@ -41,8 +41,8 @@ fn field<'a>(fields: &'a [FieldSpec], name: &str) -> &'a FieldSpec {
 }
 
 #[test]
-fn test_sound_has_exactly_16_fields() {
-    assert_eq!(sound_fields().len(), 16);
+fn test_sound_has_exactly_17_fields() {
+    assert_eq!(sound_fields().len(), 17);
 }
 
 #[test]

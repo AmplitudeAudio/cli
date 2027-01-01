@@ -12,8 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+pub mod amignore;
 pub mod errors;
 pub mod files;
 pub mod json_merge;
 pub mod logger;
+pub mod paths;
 pub mod utils;

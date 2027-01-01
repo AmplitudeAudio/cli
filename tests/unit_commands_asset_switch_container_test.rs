@@ -406,7 +406,7 @@ async fn test_entry_syntax_errors_are_field_errors() {
         "step1,states=wood,bogus=1",
         "step1,states=wood,fade-in=abc",
         "step1,states=wood,fade-in=-1",
-        "step1,states=wood,fade-in=1:Wobbly",
+        "step1,states=wood,fade-in=1:",
         "step1,states=wood,continue=maybe",
         "step1,states=wood,states=stone",
         ",states=wood",
@@ -691,4 +691,30 @@ async fn test_interactive_create_accepting_defaults_asks_nothing_more() {
     input.assert_all_consumed();
     assert!(!input.saw_prompt("Scope"));
     assert_eq!(read_container(&fx, "steps").default_switch_state, 11);
+}
+
+#[tokio::test]
+async fn test_tags_are_created_replaced_and_cleared() {
+    let fx = fixture("sc_tags");
+    let args = [
+        "--bus",
+        "sfx",
+        "--switch-group",
+        "surface",
+        "--tags",
+        "steps,indoor",
+    ];
+    create_ok(&fx, &args).await;
+    assert_eq!(read_raw(&fx, "steps")["tags"], json!(["steps", "indoor"]));
+    assert_flatc(&fx, "steps");
+
+    for (flag, expected) in [("outdoor", Some(json!(["outdoor"]))), ("none", None)] {
+        let args = ["update", "steps", "--tags", flag];
+        run(&fx, &args, &NonInteractiveInput).await.0.unwrap();
+        assert_eq!(read_raw(&fx, "steps").get("tags").cloned(), expected);
+    }
+
+    let args = ["update", "steps", "--tags", "a,,b"];
+    let err = run(&fx, &args, &NonInteractiveInput).await.0.unwrap_err();
+    assert_eq!(code_of(&err), codes::ERR_VALIDATION_FIELD);
 }

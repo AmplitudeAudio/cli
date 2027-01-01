@@ -89,6 +89,7 @@ impl SoundBuilder {
                 near_field_gain: None,
                 pitch: None,
                 spread: None,
+                tags: None,
             },
         }
     }
@@ -263,20 +264,20 @@ impl Asset for Sound {
             .with_field("spread"));
         }
 
-        // Validate fader algorithm is a known value
-        if let Some(fader_str) = &self.fader
-            && FaderAlgorithm::from_str(fader_str).is_err()
-        {
+        // Plugins register faders too, so any name can be right.
+        if self.fader.as_deref().is_some_and(|f| f.trim().is_empty()) {
             return Err(ValidationError::type_rule_violation(
-                format!("Unknown fader algorithm: '{}'", fader_str),
-                "Fader must be a valid algorithm name",
+                "Fader name is empty",
+                "Fader must be the name of a registered fader",
             )
             .with_suggestion(format!(
-                "Use one of: {}",
+                "Use one of: {}, or a fader of a plugin",
                 super::extensions::FADER_ALGORITHM_NAMES.join(", ")
             ))
             .with_field("fader"));
         }
+
+        super::validate_tags(self.tags.as_deref())?;
 
         // Cross-asset reference checks (only if validator is available).
         // Required references must be non-zero and every non-zero reference
@@ -607,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn test_sound_validate_rules_fails_invalid_fader() {
+    fn test_sound_validate_rules_fails_empty_fader_only() {
         use std::fs;
         use tempfile::tempdir;
 
@@ -618,12 +619,13 @@ mod tests {
         let context = ProjectContext::new(temp_dir.path().to_path_buf());
 
         let mut sound = Sound::builder(1, "test").path("sfx/test.wav").build();
-        sound.fader = Some("InvalidFader".to_string());
+        sound.fader = Some("PluginFader".to_string());
+        assert!(sound.validate_rules(&context).is_ok());
+        sound.fader = Some(String::new());
 
         let result = sound.validate_rules(&context);
         assert!(result.is_err());
         let err = result.unwrap_err();
-        assert!(err.what().contains("Unknown fader algorithm"));
         assert_eq!(err.field, Some("fader".to_string()));
     }
 }

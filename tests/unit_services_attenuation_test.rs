@@ -157,12 +157,15 @@ fn test_validate_enabled_air_absorption_needs_three_coefficients() {
     assert_eq!(err.field.as_deref(), Some("air_absorption"));
 
     let mut two = base.clone();
-    two.air_absorption = air(false, Some(vec![0.1, 0.2]));
+    two.air_absorption = air(true, Some(vec![0.1, 0.2]));
     assert!(two.validate_rules(&ctx).is_err());
 
-    let mut disabled = base;
-    disabled.air_absorption = air(false, None);
-    assert!(disabled.validate_rules(&ctx).is_ok());
+    // It does not read them when disabled, and Amplitude Studio leaves an empty list there.
+    for unused in [None, Some(vec![]), Some(vec![0.1, 0.2])] {
+        let mut disabled = base.clone();
+        disabled.air_absorption = air(false, unused);
+        assert!(disabled.validate_rules(&ctx).is_ok());
+    }
 }
 
 #[test]

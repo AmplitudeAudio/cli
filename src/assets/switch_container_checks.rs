@@ -29,8 +29,7 @@
 use super::generated::{FadeTransitionSettings, SwitchContainerEntry};
 use super::rtpc_binding::check_rtpc_binding;
 use super::{
-    FaderAlgorithm, ProjectValidator, RtpcCompatibleValue, SwitchContainer, ValidationError,
-    ValidationLayer,
+    ProjectValidator, RtpcCompatibleValue, SwitchContainer, ValidationError, ValidationLayer,
 };
 use crate::common::errors::codes::{ERR_VALIDATION_FIELD, ERR_VALIDATION_REFERENCE};
 use crate::forms::references::{RefRule, rule_for};
@@ -65,12 +64,13 @@ fn check_value(field: String, value: Option<&RtpcCompatibleValue>) -> Result<(),
 fn check_fader_name(field: String, fader: Option<&str>) -> Result<(), ValidationError> {
     let names = super::extensions::FADER_ALGORITHM_NAMES.join(", ");
     match fader {
-        Some(name) if FaderAlgorithm::from_str(name).is_ok() => Ok(()),
-        Some(name) => Err(field_error(
-            field,
-            format!("Unknown fader algorithm: '{name}'"),
-            "The SDK cannot construct a fader with that name",
-            format!("Use one of: {names}"),
+        // Plugins register faders too, so any name can be right.
+        Some(name) if !name.trim().is_empty() => Ok(()),
+        Some(_) => Err(field_error(
+            field.clone(),
+            format!("'{field}' is empty"),
+            "The SDK cannot construct a fader without a name",
+            format!("Use one of: {names}, or a fader of a plugin"),
         )),
         None => Err(field_error(
             field.clone(),

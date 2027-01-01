@@ -19,9 +19,9 @@
 
 use anyhow::Result;
 
-use crate::assets::extensions::FADER_ALGORITHM_NAMES;
 use crate::assets::generated::SwitchContainerUpdateBehavior;
 use crate::assets::{AssetType, ProjectValidator, SwitchContainer};
+use crate::forms::fader::{prompt_fader, prompt_fader_change};
 use crate::forms::pick::pick_reference;
 use crate::forms::references::rule_for;
 use crate::input::{Input, select_index};
@@ -31,7 +31,7 @@ use crate::services::switch_container::SwitchContainerPatch;
 use super::sound_prompts::{
     ACCEPT_DEFAULTS_PROMPT, DEFAULT_FADER, DEFAULT_PITCH, SCOPE_LABELS, SCOPES,
     SPATIALIZATION_LABELS, SPATIALIZATIONS, ask_choice, ask_choice_or_unset, ask_reference,
-    ask_rtpc, pick_optional, prompt_checked_rtpc, prompt_optional_rtpc, to_labels,
+    ask_rtpc, ask_tags, pick_optional, prompt_checked_rtpc, prompt_optional_rtpc, to_labels,
 };
 use super::switch_container_args::UPDATE_BEHAVIOR_NAMES;
 use super::switch_container_entry_prompts::{pick_state, prompt_entry_edits, prompt_new_entries};
@@ -103,12 +103,8 @@ pub fn complete_create_patch(
     };
     let fader = match &patch.fader {
         Some(fader) => fader.clone(),
-        None => {
-            // Linear first so accepting the first option matches the non-interactive default.
-            let mut names = to_labels(FADER_ALGORITHM_NAMES);
-            names.sort_by_key(|name| name != DEFAULT_FADER);
-            names[select_index(input, "Fader", &names)?].clone()
-        }
+        // The first option is the non-interactive default.
+        None => prompt_fader(input, "Fader", DEFAULT_FADER)?,
     };
     let update_behavior = match patch.update_behavior {
         Some(behavior) => behavior,
@@ -153,6 +149,10 @@ pub fn complete_create_patch(
         Some(entries) => entries,
         None => prompt_new_entries(input, validator, group)?,
     };
+    let tags = match patch.tags {
+        Some(tags) => Some(tags),
+        None => ask_tags(input, &[])?,
+    };
 
     Ok(SwitchContainerPatch {
         effect: Some(effect),
@@ -169,6 +169,7 @@ pub fn complete_create_patch(
             replace: Some(entries),
             ..patch.entries
         },
+        tags,
         ..patch
     })
 }
@@ -216,12 +217,7 @@ pub fn prompt_update_patch(
     patch.scope =
         ask_choice(input, "Scope", &to_labels(&SCOPE_LABELS), current_scope)?.map(|i| SCOPES[i]);
 
-    let faders = to_labels(FADER_ALGORITHM_NAMES);
-    let current_fader = faders
-        .iter()
-        .position(|f| Some(f.as_str()) == container.fader.as_deref());
-    patch.fader =
-        ask_choice_or_unset(input, "Fader", &faders, current_fader)?.map(|i| faders[i].clone());
+    patch.fader = prompt_fader_change(input, "Fader", container.fader.as_deref(), DEFAULT_FADER)?;
 
     let current_behavior = UPDATE_BEHAVIORS
         .iter()
@@ -289,5 +285,6 @@ pub fn prompt_update_patch(
         let entries = container.entries.as_deref().unwrap_or(&[]);
         patch.entries = prompt_entry_edits(input, validator, group, entries)?;
     }
+    patch.tags = ask_tags(input, container.tags.as_deref().unwrap_or(&[]))?;
     Ok(patch)
 }

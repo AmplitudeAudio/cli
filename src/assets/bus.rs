@@ -31,7 +31,7 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 
 use crate::assets::ValidationError;
-use crate::assets::extensions::FADER_ALGORITHM_NAMES;
+use crate::common::amignore::AmIgnore;
 use crate::common::errors::{CliError, codes};
 use crate::common::utils::{config_write_dir, project_config_dirs};
 
@@ -84,9 +84,14 @@ pub fn bus_file_path(project_root: &Path, name: &str) -> PathBuf {
 /// project root when different), sorted by name. A name found in both
 /// places is read once, from the sources dir.
 pub fn scan_bus_files(project_root: &Path) -> Result<BusFileScan> {
+    scan_bus_files_except(project_root, &AmIgnore::none())
+}
+
+/// [`scan_bus_files`] without the ignored files.
+pub fn scan_bus_files_except(project_root: &Path, ignore: &AmIgnore) -> Result<BusFileScan> {
     let mut scan = BusFileScan::default();
     for dir in project_config_dirs(project_root) {
-        let found = scan_bus_dir(&dir)?;
+        let found = scan_bus_dir(&dir, ignore)?;
         for file in found.files {
             if !scan.files.iter().any(|f| f.name == file.name) {
                 scan.files.push(file);
@@ -99,14 +104,14 @@ pub fn scan_bus_files(project_root: &Path) -> Result<BusFileScan> {
     Ok(scan)
 }
 
-fn scan_bus_dir(root: &Path) -> Result<BusFileScan> {
+fn scan_bus_dir(root: &Path, ignore: &AmIgnore) -> Result<BusFileScan> {
     let mut scan = BusFileScan::default();
     let entries =
         fs::read_dir(root).with_context(|| format!("Failed to read {}", root.display()))?;
     let mut paths: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.is_file())
+        .filter(|p| p.is_file() && !ignore.is_ignored(p))
         .collect();
     paths.sort();
 
@@ -200,23 +205,11 @@ fn label(bus: &Value, index: usize) -> String {
     }
 }
 
-/// A bus `fader` is dereferenced by the SDK but only looked up by name
-/// (`Fader::Find`), so any non-empty name is accepted; duck faders must be
-/// registered because the SDK fails to load otherwise.
-fn check_fader(
-    owner: &str,
-    field: &str,
-    value: Option<&Value>,
-    registered_only: bool,
-) -> Result<(), ValidationError> {
+/// The SDK reads the name of every fader without a null check. Plugins register faders too, so any
+/// name can be right.
+fn check_fader(owner: &str, field: &str, value: Option<&Value>) -> Result<(), ValidationError> {
     match value.and_then(Value::as_str) {
-        Some(f) if !f.is_empty() && (!registered_only || FADER_ALGORITHM_NAMES.contains(&f)) => {
-            Ok(())
-        }
-        Some(f) if !f.is_empty() => Err(violation(format!(
-            "{owner}: unknown {field} '{f}' (one of: {})",
-            FADER_ALGORITHM_NAMES.join(", ")
-        ))),
+        Some(f) if !f.trim().is_empty() => Ok(()),
         _ => Err(violation(format!(
             "{owner}: {field} is missing or empty (the SDK reads it without a null check)"
         ))),
@@ -254,7 +247,7 @@ fn check_bus_fields(bus: &Value, index: usize) -> Result<(), ValidationError> {
     if let Some(gain) = bus.get("gain") {
         check_non_negative(&who, "gain", gain)?;
     }
-    check_fader(&who, "fader", bus.get("fader"), false)?;
+    check_fader(&who, "fader", bus.get("fader"))?;
     if let Some(children) = bus.get("child_buses")
         && children
             .as_array()
@@ -297,7 +290,7 @@ fn check_duck(
         if let Some(duration) = fade.get("duration") {
             check_non_negative(&owner, "duration", duration)?;
         }
-        check_fader(&owner, "fader", fade.get("fader"), true)?;
+        check_fader(&owner, "fader", fade.get("fader"))?;
     }
     Ok(())
 }

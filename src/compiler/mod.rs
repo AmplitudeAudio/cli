@@ -28,7 +28,10 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use walkdir::WalkDir;
 
+use crate::common::amignore::AmIgnore;
+use crate::common::files::atomic_write;
 use crate::config::sdk::SdkLocation;
+use crate::schema::header;
 
 /// Maps a source asset type to its schema and output format.
 #[derive(Debug, Clone)]
@@ -239,9 +242,15 @@ pub fn discover_files(sources_dir: &Path, entry: &ConversionEntry) -> Vec<PathBu
 /// checks for incremental rebuild, compiles changed files, and writes
 /// the binary output to `build_dir`.
 ///
+/// The bus and engine config files can also be in `project_root`, as in templates. The ones in
+/// `sources_dir` win over those of the same name.
+///
+/// The files of the `.amignore` of the project are skipped.
+///
 /// When `fail_fast` is `true`, the first compilation error aborts the
 /// entire build. Otherwise errors are collected in `BuildSummary.errors`.
 pub fn compile_project(
+    project_root: &Path,
     sources_dir: &Path,
     build_dir: &Path,
     sdk: &SdkLocation,
@@ -249,6 +258,7 @@ pub fn compile_project(
     output: &dyn crate::presentation::Output,
 ) -> Result<BuildSummary> {
     let entries = get_conversion_entries();
+    let ignore = AmIgnore::load(project_root)?;
     let mut summary = BuildSummary::default();
 
     for entry in &entries {
@@ -263,7 +273,17 @@ pub fn compile_project(
             }
         };
 
-        let files = discover_files(sources_dir, entry);
+        let mut files = discover_files(sources_dir, entry);
+        files.retain(|file| !ignore.is_ignored(file));
+        if entry.subdir.is_empty() && project_root != sources_dir {
+            for file in discover_files(project_root, entry) {
+                if !ignore.is_ignored(&file)
+                    && !files.iter().any(|f| f.file_name() == file.file_name())
+                {
+                    files.push(file);
+                }
+            }
+        }
         let type_key = if entry.subdir.is_empty() {
             entry.pattern_suffix.clone()
         } else {
@@ -273,7 +293,10 @@ pub fn compile_project(
         for source in &files {
             let target = output_path_for(source, sources_dir, build_dir, &entry.output_extension);
 
-            if !needs_rebuild(source, &schema_path, &target) {
+            // The dates do not tell when the SDK or this tool changed the version of the format.
+            if !needs_rebuild(source, &schema_path, &target)
+                && fs::read(&target).is_ok_and(|binary| header::is_current(&schema_bytes, &binary))
+            {
                 summary.skipped += 1;
                 continue;
             }
@@ -292,16 +315,9 @@ pub fn compile_project(
 
             match flatc::compile_json_to_binary(&schema_bytes, &json_str, output) {
                 Ok(binary) => {
-                    // Ensure output directory exists.
-                    if let Some(parent) = target.parent() {
-                        fs::create_dir_all(parent).with_context(|| {
-                            format!("failed to create output directory '{}'", parent.display())
-                        })?;
-                    }
-
                     let bytes_written = binary.len() as u64;
-                    fs::write(&target, &binary)
-                        .with_context(|| format!("failed to write '{}'", target.display()))?;
+                    // An interrupted build must not leave half an asset, which would look up to date.
+                    atomic_write(&target, &binary)?;
 
                     summary.compiled += 1;
                     summary.total_bytes += bytes_written;

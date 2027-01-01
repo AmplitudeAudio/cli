@@ -22,6 +22,7 @@ use crate::assets::extensions::FADER_ALGORITHM_NAMES;
 use crate::assets::generated::Scope;
 use crate::assets::{AssetType, ProjectValidator};
 use crate::common::errors::{CliError, codes};
+use crate::forms::fader::resolve_fader;
 use crate::forms::pick::{create_command, target_label};
 use crate::forms::references::{RefRule, RefTarget, rule_for};
 use crate::forms::rtpc_value::rtpc_value_from_flags;
@@ -32,7 +33,7 @@ use crate::services::sound::SoundPatch;
 use super::parse_spatialization;
 
 /// Accepted spellings of "no reference" for optional reference flags.
-const NONE_KEYWORD: &str = "none";
+pub(super) const NONE_KEYWORD: &str = "none";
 
 /// Sound flags shared by `create` and `update` beyond the original set.
 #[derive(Args, Debug, Default, Clone)]
@@ -49,9 +50,14 @@ pub struct SoundExtraArgs {
     #[arg(long)]
     pub scope: Option<String>,
 
-    /// Fader algorithm: Constant, Ease, EaseIn, EaseInOut, EaseOut, Linear, SCurveSmooth, SCurveSharp
+    /// Fader algorithm: Constant, Ease, EaseIn, EaseInOut, EaseOut, Exponential, Linear, SCurveSmooth, SCurveSharp,
+    /// or the name of a fader of a plugin
     #[arg(long)]
     pub fader: Option<String>,
+
+    /// Tags of the sound, comma-separated ('none' clears them)
+    #[arg(long, value_name = "TAG", value_delimiter = ',')]
+    pub tags: Option<Vec<String>>,
 
     /// Pitch multiplier (1.0 = unchanged)
     #[arg(long)]
@@ -126,21 +132,46 @@ pub fn parse_scope(value: &str) -> Result<Scope> {
     }
 }
 
-/// Parses `--fader` (case-insensitive) into the canonical algorithm name.
+/// Parses `--fader`: a fader of the SDK (case-insensitive), or the exact name of one of a plugin.
 pub fn parse_fader(value: &str) -> Result<String> {
-    FADER_ALGORITHM_NAMES
+    resolve_fader(value).ok_or_else(|| {
+        CliError::new(
+            codes::ERR_VALIDATION_FIELD,
+            "The fader name is empty",
+            "A fader is found by its name",
+        )
+        .with_suggestion(format!(
+            "Use one of: {}, or a fader of a plugin",
+            FADER_ALGORITHM_NAMES.join(", ")
+        ))
+        .into()
+    })
+}
+
+/// Parses `--tags`: `none` alone means no tags, and repeated tags are kept once.
+pub fn parse_tags(values: &[String]) -> Result<Vec<String>> {
+    let mut tags: Vec<String> = Vec::new();
+    for tag in values.iter().map(|value| value.trim()) {
+        if !tags.iter().any(|known| known == tag) {
+            tags.push(tag.to_string());
+        }
+    }
+    if tags
         .iter()
-        .find(|name| name.eq_ignore_ascii_case(value))
-        .map(|name| name.to_string())
-        .ok_or_else(|| {
-            CliError::new(
+        .any(|tag| tag.eq_ignore_ascii_case(NONE_KEYWORD))
+    {
+        if tags.len() > 1 {
+            return Err(CliError::new(
                 codes::ERR_VALIDATION_FIELD,
-                format!("Unknown fader algorithm: '{value}'"),
-                format!("Fader must be one of: {}", FADER_ALGORITHM_NAMES.join(", ")),
+                format!("'{NONE_KEYWORD}' cannot be used with other tags"),
+                format!("'{NONE_KEYWORD}' removes the tags"),
             )
-            .with_suggestion("Use --fader with one of the listed names")
-            .into()
-        })
+            .with_suggestion(format!("Give the tags without '{NONE_KEYWORD}'"))
+            .into());
+        }
+        tags.clear();
+    }
+    Ok(tags)
 }
 
 /// Resolves a reference flag given as a name or a numeric ID.
@@ -231,6 +262,7 @@ pub fn resolve_patch(flags: &SoundFlags, validator: &ProjectValidator) -> Result
         effect: resolve_optional_reference(validator, "effect", extra.effect.as_deref())?,
         scope: extra.scope.as_deref().map(parse_scope).transpose()?,
         fader: extra.fader.as_deref().map(parse_fader).transpose()?,
+        tags: extra.tags.as_deref().map(parse_tags).transpose()?,
         gain: rtpc_value_from_flags(flags.gain, extra.gain_rtpc.as_deref(), validator)?,
         pitch: rtpc_value_from_flags(extra.pitch, extra.pitch_rtpc.as_deref(), validator)?,
         near_field_gain: rtpc_value_from_flags(

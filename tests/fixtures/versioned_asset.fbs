@@ -1,0 +1,20 @@
+// Source of versioned_asset.bfbs: flatc --binary --schema versioned_asset.fbs
+namespace SparkyStudios.Audio.Amplitude;
+
+enum DataFormatVersion:uint32 {
+    Unversioned = 0,
+    Current = 3,
+}
+
+table DataHeader {
+    format_version:DataFormatVersion = Unversioned;
+}
+
+table SoundDefinition {
+    id:uint64;
+    name:string;
+    header:DataHeader;
+}
+
+root_type SoundDefinition;
+file_identifier "AMSD";

@@ -546,7 +546,7 @@ fn test_p0_validate_template_directory_valid_template() {
     // Create required files
     fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -602,7 +602,7 @@ fn test_p0_validate_template_directory_missing_buses() {
 
     fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     fs::write(template_path.join("test.config.json"), "{}").unwrap();
@@ -629,7 +629,7 @@ fn test_p0_validate_template_directory_missing_config() {
 
     fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     fs::write(template_path.join("test.buses.json"), "{}").unwrap();
@@ -797,7 +797,7 @@ fn test_p2_validate_template_directory_with_manifest() {
 
     fs::write(
         template_path.join(".amproject"),
-        r#"{"name":"test","version":1}"#,
+        r#"{"name":"test", "default_configuration": "pc.config.amconfig", "sources_dir": "sources", "data_dir": "data", "build_dir": "build", "version": 1}"#,
     )
     .unwrap();
     fs::write(template_path.join("test.buses.json"), "{}").unwrap();

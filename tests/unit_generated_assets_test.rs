@@ -200,6 +200,7 @@ fn test_generated_sound_definition_roundtrip() {
         near_field_gain: None,
         pitch: None,
         spread: None,
+        tags: None,
     };
 
     let json = serde_json::to_string(&sound).unwrap();
@@ -237,6 +238,7 @@ fn test_generated_sound_definition_loop_field_renamed() {
         near_field_gain: None,
         pitch: None,
         spread: None,
+        tags: None,
     };
 
     let json_value: serde_json::Value = serde_json::to_value(&sound).unwrap();
@@ -297,6 +299,7 @@ fn test_generated_collection_definition_roundtrip() {
         play_mode: generated::CollectionPlayMode::PlayOne,
         scheduler: None,
         sounds: Some(Vec::new()),
+        tags: None,
     };
 
     let json = serde_json::to_string(&collection).unwrap();
@@ -340,6 +343,7 @@ fn test_generated_event_definition_roundtrip() {
             active: true,
             scope: generated::Scope::Entity,
             targets: Some(vec![12345]),
+            parameters: None,
         }]),
     };
 

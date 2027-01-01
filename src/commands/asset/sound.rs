@@ -371,6 +371,7 @@ async fn create_sound(
     let json_content =
         serde_json::to_string_pretty(&sound).context("Failed to serialize sound to JSON")?;
     atomic_write(&sound_file_path, json_content.as_bytes())?;
+    super::warn_unknown_faders(&serde_json::to_value(&sound)?, output);
 
     // Step 7: Output success
     let warnings = bus_warnings(validator, Some(sound.bus), output);
@@ -486,6 +487,7 @@ async fn update_sound(
     let json_content =
         serde_json::to_string_pretty(&merged).context("Failed to serialize sound to JSON")?;
     atomic_write(&sound_file_path, json_content.as_bytes())?;
+    super::warn_unknown_faders(&merged, output);
 
     // Step 7: Output success
     let warnings = bus_warnings(validator, patch.bus, output);

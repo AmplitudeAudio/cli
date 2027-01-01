@@ -27,6 +27,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::presentation::Output;
+use crate::schema::header::is_header;
 
 use crate::assets::AssetType;
 use crate::common::errors::{CliError, codes};
@@ -146,7 +147,7 @@ fn table_name_to_asset_type(table_name: &str) -> Option<AssetType> {
 }
 
 /// Extracts the leaf name from a fully qualified FlatBuffer name.
-fn leaf_name(fqn: &str) -> &str {
+pub(super) fn leaf_name(fqn: &str) -> &str {
     fqn.rsplit('.').next().unwrap_or(fqn)
 }
 
@@ -244,7 +245,9 @@ pub fn table_field_names(
         .map(|obj| {
             let fields = obj.fields();
             (0..fields.len())
-                .map(|j| fields.get(j).name().to_string())
+                .map(|j| fields.get(j))
+                .filter(|field| !is_header(&schema, field))
+                .map(|field| field.name().to_string())
                 .collect()
         })
         .ok_or_else(|| format!("Table '{table}' not found in {file_name}"))
@@ -306,6 +309,9 @@ fn load_single_schema(path: &Path) -> Result<Vec<AssetSchema>, String> {
         let obj_fields = obj.fields();
         for j in 0..obj_fields.len() {
             let field = obj_fields.get(j);
+            if is_header(&schema, &field) {
+                continue;
+            }
             let field_name = field.name().to_string();
             let type_desc = describe_field_type(&schema, &field);
             let required = field.required();

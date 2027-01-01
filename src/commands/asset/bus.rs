@@ -249,6 +249,7 @@ fn create_bus(name: &str, args: &BusArgs, input: &dyn Input, output: &dyn Output
     let is_taken = taken_ids(&context, &scan);
     let (updated, id) = add_bus(&file.value, &values, &is_taken)?;
     write_json(&file.path, &updated)?;
+    super::warn_unknown_faders(&updated, output);
 
     match output.mode() {
         OutputMode::Json => output.success(
@@ -385,6 +386,7 @@ fn update_existing(
 
     let updated = update_bus(&file.value, name, &patch)?;
     write_json(&file.path, &updated)?;
+    super::warn_unknown_faders(&updated, output);
 
     match output.mode() {
         OutputMode::Json => output.success(

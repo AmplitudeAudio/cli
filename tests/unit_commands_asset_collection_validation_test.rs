@@ -141,7 +141,7 @@ async fn test_invalid_enums_and_numbers_are_rejected() {
     let fx = fixture("col_invalid_values");
     for extra in [
         vec!["--scope", "galaxy"],
-        vec!["--fader", "zigzag"],
+        vec!["--fader", ""],
         vec!["--pitch", "NaN"],
         vec!["--end-behavior", "loop"],
         vec!["--gain", "1.5"],
